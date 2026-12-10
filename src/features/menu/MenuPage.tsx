@@ -10,14 +10,12 @@ import {
 import { useMenuStore } from '../../stores/menuStore';
 import { useStoreStore } from '../../stores/storeStore';
 import { MENU_CATEGORIES } from '../../constants';
-import type { MenuProduct } from '../../types';
 import { formatCurrency } from '../../utils';
 import { notify } from '../../stores/notificationStore';
 import { PlusIcon } from '../../utils/icons';
 
 export default function MenuPage() {
   const products = useMenuStore((s) => s.products);
-  const addons = useMenuStore((s) => s.addons);
   const toggleAvailable = useMenuStore((s) => s.toggleAvailable);
   const toggleActive = useMenuStore((s) => s.toggleActive);
   const addProduct = useMenuStore((s) => s.addProduct);
@@ -30,7 +28,6 @@ export default function MenuPage() {
   const [addName, setAddName] = useState('');
   const [addCategory, setAddCategory] = useState('Lontong');
   const [addPrice, setAddPrice] = useState('');
-  const [addAddonIds, setAddAddonIds] = useState<string[]>([]);
   const [addError, setAddError] = useState('');
 
   const filtered = products.filter((p) => {
@@ -58,21 +55,14 @@ export default function MenuPage() {
       name: addName.trim(),
       category: addCategory,
       price,
-      addonIds: addAddonIds,
+      addonIds: [],
     });
     notify.success(`Menu "${addName.trim()}" berhasil ditambahkan ke daftar!`, 'Menu Baru');
     setAddOpen(false);
     setAddName('');
     setAddPrice('');
-    setAddAddonIds([]);
     setAddError('');
   };
-
-  const addonNames = (record: MenuProduct) =>
-    record.addonIds
-      .map((id) => addons.find((a) => a.id === id)?.name)
-      .filter(Boolean)
-      .join(', ');
 
   return (
     <PageContainer>
@@ -138,11 +128,6 @@ export default function MenuPage() {
                       {record.category}
                     </span>
                   </div>
-                  {record.addonIds.length > 0 && (
-                    <span className="text-[11px] text-gray-400 truncate">
-                      Tambahan: {addonNames(record)}
-                    </span>
-                  )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <div className="flex flex-col items-center gap-1 p-1.5 rounded-xl bg-gray-50 dark:bg-gray-700/60 border border-gray-100 dark:border-gray-700">
@@ -276,36 +261,6 @@ export default function MenuPage() {
               placeholder="10000"
               className="w-full py-2.5 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none"
             />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Tambahan tersedia
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {addons.map((addon) => {
-                const checked = addAddonIds.includes(addon.id);
-                return (
-                  <button
-                    key={addon.id}
-                    type="button"
-                    onClick={() =>
-                      setAddAddonIds((prev) =>
-                        checked
-                          ? prev.filter((id) => id !== addon.id)
-                          : [...prev, addon.id],
-                      )
-                    }
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                      checked
-                        ? 'bg-primary border-primary text-white'
-                        : 'bg-white dark:bg-gray-700 border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300'
-                    }`}
-                  >
-                    {addon.name} ({formatCurrency(addon.price)})
-                  </button>
-                );
-              })}
-            </div>
           </div>
           {addError && (
             <span className="text-xs text-danger dark:text-danger-400">

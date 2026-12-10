@@ -102,7 +102,6 @@ export default function OrderDetailPage() {
   const togglePayment = useOrderStore((s) => s.togglePayment);
   const correctOrder = useOrderStore((s) => s.correctOrder);
   const products = useMenuStore((s) => s.products);
-  const addons = useMenuStore((s) => s.addons);
   const user = useAuthStore((s) => s.user);
 
   const [voidOpen, setVoidOpen] = useState(false);
@@ -139,18 +138,13 @@ export default function OrderDetailPage() {
 
   const correctionTotals = useMemo(() => {
     let subtotal = 0;
-    let addonsTotal = 0;
     for (const item of correctionItems) {
       const product = findProduct(products, item.menuId);
       if (!product) continue;
       subtotal += product.price * item.quantity;
-      addonsTotal += item.addonIds
-        .map((id) => addons.find((a) => a.id === id))
-        .filter((a): a is NonNullable<typeof a> => Boolean(a))
-        .reduce((s, a) => s + a.price, 0);
     }
-    return { subtotal, addonsTotal, total: subtotal + addonsTotal };
-  }, [correctionItems, products, addons]);
+    return { subtotal, addonsTotal: 0, total: subtotal };
+  }, [correctionItems, products]);
 
   if (!order) {
     return (
@@ -276,7 +270,7 @@ export default function OrderDetailPage() {
       order.items.map((i) => ({
         menuId: i.menuId,
         quantity: i.quantity,
-        addonIds: i.addons.map((a) => a.id),
+        addonIds: [],
         note: i.note ?? "",
       })),
     );
@@ -299,26 +293,15 @@ export default function OrderDetailPage() {
       .map((item) => {
         const product = findProduct(products, item.menuId);
         if (!product) return null;
-        const itemAddons = item.addonIds
-          .map((id) => addons.find((a) => a.id === id))
-          .filter((a): a is NonNullable<typeof a> => Boolean(a))
-          .map((a) => ({
-            id: a.id,
-            name: a.name,
-            price: a.price,
-            quantity: 1,
-          }));
         return {
           id: generateId(),
           menuId: product.id,
           menuName: product.name,
           quantity: item.quantity,
           unitPrice: product.price,
-          addons: itemAddons,
+          addons: [],
           note: item.note.trim() || undefined,
-          subtotal:
-            product.price * item.quantity +
-            itemAddons.reduce((s, a) => s + a.price, 0),
+          subtotal: product.price * item.quantity,
         };
       })
       .filter((i): i is NonNullable<typeof i> => Boolean(i));
@@ -459,7 +442,11 @@ export default function OrderDetailPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-3 mt-4 border-t border-gray-100 dark:border-gray-700 pt-3">
+          <div
+            className={`grid gap-3 mt-4 border-t border-gray-100 dark:border-gray-700 pt-3 ${
+              order.addonsTotal > 0 ? "grid-cols-3" : "grid-cols-2"
+            }`}
+          >
             <div>
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 Subtotal
@@ -468,12 +455,14 @@ export default function OrderDetailPage() {
                 {formatCurrency(order.subtotal)}
               </p>
             </div>
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400">Add-on</p>
-              <p className="font-semibold text-sm dark:text-gray-100">
-                {formatCurrency(order.addonsTotal)}
-              </p>
-            </div>
+            {order.addonsTotal > 0 && (
+              <div>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Add-on</p>
+                <p className="font-semibold text-sm dark:text-gray-100">
+                  {formatCurrency(order.addonsTotal)}
+                </p>
+              </div>
+            )}
             <div>
               <p className="text-xs text-gray-500 dark:text-gray-400">Total</p>
               <p className="font-bold text-sm text-primary dark:text-primary-400">
@@ -883,14 +872,7 @@ export default function OrderDetailPage() {
             {correctionItems.map((item, index) => {
               const product = findProduct(products, item.menuId);
               if (!product) return null;
-              const productAddons = addons.filter((a) =>
-                product.addonIds.includes(a.id),
-              );
-              const itemAddonsTotal = item.addonIds
-                .map((id) => addons.find((a) => a.id === id))
-                .filter((a): a is NonNullable<typeof a> => Boolean(a))
-                .reduce((s, a) => s + a.price, 0);
-              const subtotal = item.quantity * product.price + itemAddonsTotal;
+              const subtotal = item.quantity * product.price;
               return (
                 <div
                   key={item.menuId}
@@ -945,41 +927,6 @@ export default function OrderDetailPage() {
                       </button>
                     </div>
                   </div>
-                  {productAddons.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {productAddons.map((addon) => {
-                        const checked = item.addonIds.includes(addon.id);
-                        return (
-                          <button
-                            key={addon.id}
-                            type="button"
-                            onClick={() => {
-                              const next = [...correctionItems];
-                              const has = next[index].addonIds.includes(
-                                addon.id,
-                              );
-                              next[index] = {
-                                ...next[index],
-                                addonIds: has
-                                  ? next[index].addonIds.filter(
-                                      (a) => a !== addon.id,
-                                    )
-                                  : [...next[index].addonIds, addon.id],
-                              };
-                              setCorrectionItems(next);
-                            }}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border cursor-pointer ${
-                              checked
-                                ? "bg-primary border-primary text-white"
-                                : "bg-white dark:bg-gray-700 border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300"
-                            }`}
-                          >
-                            +{addon.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                   <div className="flex items-center justify-between gap-2">
                     <input
                       type="text"
@@ -999,6 +946,37 @@ export default function OrderDetailPage() {
                 </div>
               );
             })}
+            <select
+              onChange={(e) => {
+                const pId = e.target.value;
+                if (!pId) return;
+                const idx = correctionItems.findIndex((i) => i.menuId === pId);
+                if (idx >= 0) {
+                  const next = [...correctionItems];
+                  next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+                  setCorrectionItems(next);
+                } else {
+                  setCorrectionItems((prev) => [
+                    ...prev,
+                    { menuId: pId, quantity: 1, addonIds: [], note: "" },
+                  ]);
+                }
+                e.target.value = "";
+              }}
+              defaultValue=""
+              className="w-full py-2 px-3 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50/50 dark:bg-gray-800 text-xs text-gray-700 dark:text-gray-200 outline-none cursor-pointer"
+            >
+              <option value="" disabled>
+                + Tambah item menu (Lontong / Tambahan / Minuman)...
+              </option>
+              {products
+                .filter((p) => p.active)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({formatCurrency(p.price)}) [{p.category}]
+                  </option>
+                ))}
+            </select>
             {correctionItems.length === 0 && (
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 Tidak ada item. Tambahkan setidaknya 1 item.

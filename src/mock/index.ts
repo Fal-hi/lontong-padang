@@ -53,7 +53,7 @@ export const mockAddons: MenuAddon[] = [
   { id: 'addon-gorengan', name: 'Gorengan', price: 1000, active: true },
 ];
 
-const MAIN_ADDONS = ['addon-telur', 'addon-perkedel', 'addon-kerupuk', 'addon-gorengan'];
+const MAIN_ADDONS: string[] = [];
 
 const MENU_SEED: Array<{
   name: string;
@@ -181,17 +181,7 @@ function buildOrder(seed: OrderSeed): Order {
   const mainQty = 1 + Math.floor(r() * 3);
 
   const items = [];
-  let addonsTotal = 0;
-
-  const addonPick = () => {
-    const addons = [];
-    if (r() < 0.5) {
-      const a = mockAddons[Math.floor(r() * mockAddons.length)];
-      addons.push({ id: a.id, name: a.name, price: a.price, quantity: 1 });
-      addonsTotal += a.price;
-    }
-    return addons;
-  };
+  const addonsTotal = 0;
 
   items.push({
     id: generateId(),
@@ -199,7 +189,7 @@ function buildOrder(seed: OrderSeed): Order {
     menuName: main.name,
     quantity: mainQty,
     unitPrice: main.price,
-    addons: addonPick(),
+    addons: [],
     subtotal: mainQty * main.price,
   });
 
@@ -339,7 +329,7 @@ function buildTodayOrders(): Order[] {
 
   return recipes.map((recipe, i) => {
     const main = mains[recipe.menu % mains.length];
-    const addonsTotal = recipe.addon === undefined ? 0 : mockAddons[recipe.addon].price;
+    const addonsTotal = 0;
     const subtotal = recipe.qty * main.price;
     const item = {
       id: generateId(),
@@ -347,10 +337,7 @@ function buildTodayOrders(): Order[] {
       menuName: main.name,
       quantity: recipe.qty,
       unitPrice: main.price,
-      addons:
-        recipe.addon === undefined
-          ? []
-          : [{ id: mockAddons[recipe.addon].id, name: mockAddons[recipe.addon].name, price: mockAddons[recipe.addon].price, quantity: 1 }],
+      addons: [],
       subtotal,
     };
     const orderDate = minutesAgo(dayKey, offsets[i]);
