@@ -1,16 +1,12 @@
-import { useMemo, useState } from 'react';
-import { Modal, Textarea } from '@mantine/core';
-import {
-  PageContainer,
-  SectionTitle,
-  SearchBar,
-  OrderCard,
-  FilterChip,
-} from '../../components';
+import { useId, useMemo, useState } from 'react';
+import { SearchBar, OrderCard, FilterChip, EmptyState } from '../../components';
+import BottomSheet from '../../components/ui/BottomSheet';
+import { canCancelFromList } from '../../components/orderActions';
 import { useOrderStore, useDaySummary } from '../../stores/orderStore';
 import { useNavStore } from '../../stores/navStore';
 import { useAuthStore } from '../../stores/authStore';
 import { notify } from '../../stores/notificationStore';
+import { sound } from '../../utils/sound';
 import {
   ORDER_SOURCES,
   ORDER_STATUS_OPTIONS,
@@ -28,7 +24,13 @@ import {
   toDayKey,
   todayKey,
 } from '../../utils';
-import { PlusIcon } from '../../utils/icons';
+import {
+  FilterIcon,
+  HistoryIcon,
+  OrdersIcon,
+  SpinnerIcon,
+  TrashIcon,
+} from '../../utils/icons';
 
 const DATE_FILTERS: Array<{ key: DateFilter; label: string }> = [
   { key: 'today', label: 'Hari Ini' },
@@ -60,6 +62,11 @@ export default function OrdersPage() {
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [actionOrder, setActionOrder] = useState<Order | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  // Orders whose status request is in flight; one card finishing must not re-enable another.
+  const [advancingIds, setAdvancingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const reasonId = useId();
 
   const handleConfirmCancel = async () => {
     if (!cancelModalOrder) return;
@@ -81,6 +88,35 @@ export default function OrdersPage() {
     setCancelReason('');
     setCancelError('');
     setCancelling(false);
+  };
+
+  const closeCancel = () => {
+    if (cancelling) return;
+    setCancelModalOrder(null);
+    setCancelReason('');
+    setCancelError('');
+  };
+
+  const handleAdvance = async (order: Order, next: OrderStatus) => {
+    if (advancingIds.has(order.id)) return;
+    setAdvancingIds((ids) => new Set(ids).add(order.id));
+    const res = await changeStatus(order.id, next);
+    setAdvancingIds((ids) => {
+      const rest = new Set(ids);
+      rest.delete(order.id);
+      return rest;
+    });
+    if (!res.ok) {
+      notify.error(res.error ?? 'Gagal mengubah status pesanan', 'Gagal');
+      return;
+    }
+    if (next === 'diproses') {
+      sound.notification();
+      notify.info(`Pesanan #${order.orderNumber} mulai diproses di dapur.`, 'Pesanan Diproses');
+    } else if (next === 'selesai') {
+      sound.success();
+      notify.success(`Pesanan #${order.orderNumber} telah selesai!`, 'Pesanan Selesai');
+    }
   };
 
   const {
@@ -125,137 +161,108 @@ export default function OrdersPage() {
     (o) => o.status === 'baru' || o.status === 'diproses',
   ).length;
 
+  const extraFilterCount = (sourceFilter !== 'all' ? 1 : 0) + (paymentFilter !== 'all' ? 1 : 0);
+  const filtersActive =
+    statusFilter !== 'all' ||
+    paymentFilter !== 'all' ||
+    sourceFilter !== 'all' ||
+    dateFilter !== 'today' ||
+    Boolean(search);
+
+  const ledger: Array<{ key: string; label: string; value: number; pressed: boolean; onClick: () => void }> = [
+    {
+      key: 'total',
+      label: 'Total',
+      value: todaySummary.totalOrders,
+      pressed: dateFilter === 'today' && statusFilter === 'all' && paymentFilter === 'all',
+      onClick: () => navigateWithOrderFilter({ date: 'today', status: 'all', payment: 'all' }),
+    },
+    {
+      key: 'selesai',
+      label: 'Selesai',
+      value: todaySummary.completedCount,
+      pressed: statusFilter === 'selesai',
+      onClick: () =>
+        navigateWithOrderFilter({
+          date: 'today',
+          payment: 'all',
+          status: statusFilter === 'selesai' ? 'all' : 'selesai',
+        }),
+    },
+    {
+      key: 'batal',
+      label: 'Batal',
+      value: todaySummary.cancelledCount,
+      pressed: statusFilter === 'dibatalkan',
+      onClick: () =>
+        navigateWithOrderFilter({
+          date: 'today',
+          payment: 'all',
+          status: statusFilter === 'dibatalkan' ? 'all' : 'dibatalkan',
+        }),
+    },
+    {
+      key: 'unpaid',
+      label: 'Belum Bayar',
+      value: todaySummary.unpaidCount,
+      pressed: paymentFilter === 'belum_dibayar',
+      onClick: () =>
+        navigateWithOrderFilter({
+          date: 'today',
+          status: 'all',
+          payment: paymentFilter === 'belum_dibayar' ? 'all' : 'belum_dibayar',
+        }),
+    },
+  ];
+
   return (
-    <PageContainer>
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <SectionTitle title="Pesanan" />
-            {isStaff && (
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300">
-                7 hari terakhir
-              </span>
-            )}
-          </div>
-          {openCount > 0 && (
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300">
-              {openCount} aktif
-            </span>
-          )}
+    <div className="screen">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="screen-title">Pesanan</h1>
+          {isStaff && <span className="tag tag--note">7 hari terakhir</span>}
         </div>
-
-        {isStaff && (
-          <div className="text-[11px] text-blue-700 dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 rounded-lg px-3 py-1.5 flex items-center justify-between">
-            <span>Daftar pesanan dibatasi untuk <b>7 hari terakhir</b> (kebijakan keamanan peran staff). Riwayat omzet lebih lama dapat dilihat di menu Laporan.</span>
-          </div>
+        {openCount > 0 && (
+          <span className="tag tag--progress" role="status">
+            {openCount} aktif
+          </span>
         )}
+      </div>
 
-        {/* Quick summary strip with interactive filter shortcuts (Total, Selesai, Dibatalkan, Belum Bayar) */}
-        <div className="grid grid-cols-4 gap-1.5">
+      {isStaff && (
+        <p className="notice">
+          <HistoryIcon size={18} aria-hidden="true" />
+          <span>
+            Daftar pesanan dibatasi untuk 7 hari terakhir (kebijakan keamanan peran staff). Riwayat
+            omzet lebih lama dapat dilihat di menu Laporan.
+          </span>
+        </p>
+      )}
+
+      <div className="ledger" role="group" aria-label="Ringkasan hari ini">
+        {ledger.map((c) => (
           <button
+            key={c.key}
             type="button"
-            onClick={() => {
-              navigateWithOrderFilter({
-                date: 'today',
-                status: 'all',
-                payment: 'all',
-              });
-            }}
-            className={`p-2 rounded-xl border text-center cursor-pointer transition-all duration-200 active:scale-95 ${
-              dateFilter === 'today' &&
-              statusFilter === 'all' &&
-              paymentFilter === 'all'
-                ? 'bg-info-50/80 border-info-400 dark:bg-info-950/40 dark:border-info-600 shadow-xs'
-                : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-400'
-            }`}
+            className="ledger__cell"
+            aria-pressed={c.pressed}
+            onClick={c.onClick}
           >
-            <span className="text-[10px] text-gray-500 dark:text-gray-400 block truncate">
-              Total
-            </span>
-            <span className="text-xs font-bold text-gray-800 dark:text-gray-100">
-              {todaySummary.totalOrders}
-            </span>
+            <span className="ledger__label">{c.label}</span>
+            <span className="ledger__value">{c.value}</span>
           </button>
+        ))}
+      </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              navigateWithOrderFilter({
-                date: 'today',
-                payment: 'all',
-                status: statusFilter === 'selesai' ? 'all' : 'selesai',
-              });
-            }}
-            className={`p-2 rounded-xl border text-center cursor-pointer transition-all duration-200 active:scale-95 ${
-              statusFilter === 'selesai'
-                ? 'bg-primary-50/80 border-primary-400 dark:bg-primary-950/50 dark:border-primary-600 shadow-xs ring-1 ring-primary-400'
-                : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-primary-300'
-            }`}
-          >
-            <span className="text-[10px] text-primary-700 dark:text-primary-400 block font-medium truncate">
-              Selesai
-            </span>
-            <span className="text-xs font-bold text-primary dark:text-primary-400">
-              {todaySummary.completedCount}
-            </span>
-          </button>
+      <SearchBar
+        value={search}
+        onChange={(val) => setOrderFilter('search', val)}
+        placeholder="Cari no. pesanan, pelanggan..."
+        label="Cari pesanan"
+      />
 
-          <button
-            type="button"
-            onClick={() => {
-              navigateWithOrderFilter({
-                date: 'today',
-                payment: 'all',
-                status: statusFilter === 'dibatalkan' ? 'all' : 'dibatalkan',
-              });
-            }}
-            className={`p-2 rounded-xl border text-center cursor-pointer transition-all duration-200 active:scale-95 ${
-              statusFilter === 'dibatalkan'
-                ? 'bg-danger-50/80 border-danger-400 dark:bg-danger-950/50 dark:border-danger-600 shadow-xs ring-1 ring-danger-400'
-                : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-danger-300'
-            }`}
-          >
-            <span className="text-[10px] text-danger-700 dark:text-danger-400 block font-medium truncate">
-              Batal
-            </span>
-            <span className="text-xs font-bold text-danger dark:text-danger-400">
-              {todaySummary.cancelledCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              navigateWithOrderFilter({
-                date: 'today',
-                status: 'all',
-                payment:
-                  paymentFilter === 'belum_dibayar' ? 'all' : 'belum_dibayar',
-              });
-            }}
-            className={`p-2 rounded-xl border text-center cursor-pointer transition-all duration-200 active:scale-95 ${
-              paymentFilter === 'belum_dibayar'
-                ? 'bg-warning-50/80 border-warning-400 dark:bg-warning-950/50 dark:border-warning-600 shadow-xs ring-1 ring-warning-400'
-                : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-warning-300'
-            }`}
-          >
-            <span className="text-[10px] text-warning-700 dark:text-warning-400 block font-medium truncate">
-              Belum Bayar
-            </span>
-            <span className="text-xs font-bold text-warning-600 dark:text-warning-400">
-              {todaySummary.unpaidCount}
-            </span>
-          </button>
-        </div>
-
-        <SearchBar
-          value={search}
-          onChange={(val) => setOrderFilter('search', val)}
-          placeholder="Cari no. pesanan, pelanggan..."
-        />
-
-        {/* Date filters */}
-        <div className="flex gap-1.5 flex-nowrap overflow-x-auto pb-0.5 hide-scrollbar">
+      <div className="flex flex-col gap-1">
+        <div className="chip-row" role="group" aria-label="Tanggal">
           {DATE_FILTERS.map((f) => (
             <FilterChip
               key={f.key}
@@ -265,192 +272,224 @@ export default function OrdersPage() {
             />
           ))}
         </div>
-
-        {/* Platform filters */}
-        <div className="flex gap-1.5 flex-nowrap overflow-x-auto pb-0.5 hide-scrollbar">
-          <FilterChip
-            active={sourceFilter === 'all'}
-            label="Semua Platform"
-            onClick={() => setOrderFilter('source', 'all')}
-          />
-          {ORDER_SOURCES.map((source) => (
-            <FilterChip
-              key={source.value}
-              active={sourceFilter === source.value}
-              label={source.label}
-              onClick={() => setOrderFilter('source', source.value)}
-            />
-          ))}
-        </div>
-
-        {/* Status filters */}
-        <div className="flex gap-1.5 flex-nowrap overflow-x-auto pb-0.5 hide-scrollbar">
+        <div className="chip-row" role="group" aria-label="Status">
+          <button
+            type="button"
+            className="chip"
+            aria-haspopup="dialog"
+            onClick={() => setFilterOpen(true)}
+          >
+            <FilterIcon size={16} aria-hidden="true" />
+            Filter
+            {extraFilterCount > 0 && <span className="chip__count">{extraFilterCount}</span>}
+          </button>
           {ORDER_STATUS_OPTIONS.map((opt) => (
             <FilterChip
               key={opt.value}
               active={statusFilter === opt.value}
               label={opt.label}
-              onClick={() =>
-                setOrderFilter('status', opt.value as OrderStatus | 'all')
-              }
+              onClick={() => setOrderFilter('status', opt.value as OrderStatus | 'all')}
             />
           ))}
         </div>
+      </div>
 
-        {/* Payment filters - Diletakkan di bawah baris status agar terlihat jelas tanpa scroll samping */}
-        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-          {PAYMENT_STATUS_OPTIONS.map((opt) => (
-            <FilterChip
-              key={opt.value}
-              active={paymentFilter === opt.value}
-              label={opt.label}
-              onClick={() =>
-                setOrderFilter('payment', opt.value as PaymentStatus | 'all')
-              }
-            />
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-          <span>
-            {filteredOrders.length} pesanan
-            {paymentFilter === 'belum_dibayar' && (
-              <span className="ml-1.5 font-semibold text-warning-600 dark:text-warning-400">
-                (Belum Dibayar)
-              </span>
-            )}
-            {statusFilter === 'selesai' && (
-              <span className="ml-1.5 font-semibold text-primary-600 dark:text-primary-400">
-                (Selesai)
-              </span>
-            )}
-            {statusFilter === 'dibatalkan' && (
-              <span className="ml-1.5 font-semibold text-danger-600 dark:text-danger-400">
-                (Dibatalkan)
-              </span>
-            )}
-          </span>
-          {(statusFilter !== 'all' ||
-            paymentFilter !== 'all' ||
-            sourceFilter !== 'all' ||
-            dateFilter !== 'today' ||
-            search) && (
-            <button
-              type="button"
-              onClick={resetOrderFilters}
-              className="text-[11px] text-primary-600 dark:text-primary-400 hover:underline font-medium cursor-pointer bg-transparent border-0"
-            >
-              Reset Filter
-            </button>
-          )}
-        </div>
-
-        {/* Order cards list */}
-        <div className="flex flex-col gap-2.5">
-          {filteredOrders.map((order) => (
-            <OrderCard
-              key={order.id}
-              order={order}
-              onClick={() => openOrderDetail(order.id)}
-              onCancel={(ord) => {
-                setCancelModalOrder(ord);
-                setCancelReason('');
-                setCancelError('');
-              }}
-              isStaff={isStaff}
-            />
-          ))}
-        </div>
-
-        {filteredOrders.length === 0 && (
-          <div className="p-6 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-            <div className="flex flex-col items-center gap-2 text-center">
-              <span className="text-3xl">📋</span>
-              <span className="font-medium text-sm text-gray-500 dark:text-gray-400">
-                Tidak ada pesanan ditemukan
-              </span>
-              <span className="text-xs text-gray-500 dark:text-gray-400">
-                Coba ubah filter atau buat pesanan baru
-              </span>
-            </div>
-          </div>
+      <div className="result-row">
+        <p className="text-sm text-ink-2" aria-live="polite">
+          {filteredOrders.length} pesanan
+          {paymentFilter === 'belum_dibayar' && ' belum dibayar'}
+          {statusFilter === 'selesai' && ' selesai'}
+          {statusFilter === 'dibatalkan' && ' dibatalkan'}
+        </p>
+        {filtersActive && (
+          <button type="button" className="btn btn--text" onClick={resetOrderFilters}>
+            Reset filter
+          </button>
         )}
-      </section>
+      </div>
 
-      {/* Modal Batalkan Pesanan dari Daftar */}
-      <Modal
-        opened={Boolean(cancelModalOrder)}
-        onClose={() => {
-          if (!cancelling) {
-            setCancelModalOrder(null);
-            setCancelReason('');
-            setCancelError('');
+      {filteredOrders.length > 0 ? (
+        <ul className="order-list">
+          {filteredOrders.map((order) => (
+            <li key={order.id}>
+              <OrderCard
+                order={order}
+                onClick={() => openOrderDetail(order.id)}
+                onCancel={(ord) => setActionOrder(ord)}
+                isStaff={isStaff}
+                onAdvance={handleAdvance}
+                advancing={advancingIds.has(order.id)}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <EmptyState
+          icon={<OrdersIcon size={28} />}
+          title="Tidak ada pesanan ditemukan"
+          description="Coba ubah filter atau buat pesanan baru."
+          action={
+            filtersActive ? (
+              <button type="button" className="btn btn--secondary" onClick={resetOrderFilters}>
+                Reset filter
+              </button>
+            ) : (
+              <button type="button" className="btn btn--secondary" onClick={openNewOrder}>
+                Buat pesanan baru
+              </button>
+            )
           }
-        }}
-        title="Batalkan Pesanan"
-        centered
+        />
+      )}
+
+      {/* Platform and payment filters */}
+      <BottomSheet
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        title="Filter pesanan"
+        footer={
+          <button type="button" className="btn btn--primary btn--lg" onClick={() => setFilterOpen(false)}>
+            Tampilkan {filteredOrders.length} pesanan
+          </button>
+        }
       >
-        {cancelModalOrder && (
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-gray-600 dark:text-gray-300">
-              Batalkan <b>{cancelModalOrder.orderNumber}</b>? Pembatalan tercatat permanen di riwayat audit.
-            </p>
-            {cancelModalOrder.status === 'selesai' && isStaff && (
-              <div className="p-2.5 rounded-lg bg-warning-50 dark:bg-warning-950/40 border border-warning-200 dark:border-warning-800 text-xs text-warning-800 dark:text-warning-300 font-medium">
-                Hanya super admin yang dapat membatalkan pesanan selesai
-              </div>
-            )}
-            <Textarea
-              placeholder="Alasan pembatalan (wajib)"
-              value={cancelReason}
-              onChange={(e) => {
-                setCancelReason(e.currentTarget.value);
-                setCancelError('');
-              }}
-              rows={3}
-              error={cancelError}
-              disabled={cancelling}
+        <section className="flex flex-col gap-2" aria-labelledby="flt-source">
+          <h3 id="flt-source">Platform</h3>
+          <div className="chip-wrap">
+            <FilterChip
+              active={sourceFilter === 'all'}
+              label="Semua Platform"
+              onClick={() => setOrderFilter('source', 'all')}
             />
-            {cancelError && (
-              <span className="text-xs text-danger">{cancelError}</span>
-            )}
-            <div className="flex gap-2 justify-end mt-2">
+            {ORDER_SOURCES.map((source) => (
+              <FilterChip
+                key={source.value}
+                active={sourceFilter === source.value}
+                label={source.label}
+                onClick={() => setOrderFilter('source', source.value)}
+              />
+            ))}
+          </div>
+        </section>
+        <section className="flex flex-col gap-2" aria-labelledby="flt-pay">
+          <h3 id="flt-pay">Pembayaran</h3>
+          <div className="chip-wrap">
+            {PAYMENT_STATUS_OPTIONS.map((opt) => (
+              <FilterChip
+                key={opt.value}
+                active={paymentFilter === opt.value}
+                label={opt.label}
+                onClick={() => setOrderFilter('payment', opt.value as PaymentStatus | 'all')}
+              />
+            ))}
+          </div>
+        </section>
+      </BottomSheet>
+
+      {/* Extra actions for one order */}
+      <BottomSheet
+        open={Boolean(actionOrder)}
+        onClose={() => setActionOrder(null)}
+        title={actionOrder ? `Pesanan ${actionOrder.orderNumber}` : 'Pesanan'}
+      >
+        {actionOrder && (
+          <ul className="sheet-list">
+            <li>
               <button
                 type="button"
+                className="sheet-list__item"
                 onClick={() => {
-                  setCancelModalOrder(null);
-                  setCancelReason('');
-                  setCancelError('');
+                  const id = actionOrder.id;
+                  setActionOrder(null);
+                  openOrderDetail(id);
                 }}
-                disabled={cancelling}
-                className="px-4 py-2 rounded-lg border border-gray-200 dark:border-gray-600 text-sm font-medium text-gray-600 dark:text-gray-300 cursor-pointer bg-transparent"
               >
-                Batal
+                <OrdersIcon size={22} aria-hidden="true" />
+                Lihat detail
+              </button>
+            </li>
+            {canCancelFromList(actionOrder, isStaff) && (
+              <li>
+                <button
+                  type="button"
+                  className="sheet-list__item sheet-list__item--danger"
+                  onClick={() => {
+                    const ord = actionOrder;
+                    setActionOrder(null);
+                    setCancelModalOrder(ord);
+                    setCancelReason('');
+                    setCancelError('');
+                  }}
+                >
+                  <TrashIcon size={22} aria-hidden="true" />
+                  Batalkan pesanan
+                </button>
+              </li>
+            )}
+          </ul>
+        )}
+      </BottomSheet>
+
+      {/* Cancel with a required reason */}
+      <BottomSheet
+        open={Boolean(cancelModalOrder)}
+        onClose={closeCancel}
+        busy={cancelling}
+        title="Batalkan pesanan"
+        footer={
+          cancelModalOrder ? (
+            <>
+              <button type="button" className="btn btn--quiet" onClick={closeCancel} disabled={cancelling}>
+                Kembali
               </button>
               <button
                 type="button"
+                className="btn btn--danger"
                 onClick={handleConfirmCancel}
                 disabled={cancelling || (cancelModalOrder.status === 'selesai' && isStaff)}
-                className="px-4 py-2 rounded-lg bg-danger text-white text-sm font-semibold cursor-pointer hover:bg-danger-600 disabled:opacity-50 disabled:cursor-not-allowed border-0"
+                aria-busy={cancelling}
               >
-                {cancelling ? 'Memproses...' : 'Konfirmasi Batalkan'}
+                {cancelling ? <SpinnerIcon size={18} className="spin" aria-hidden="true" /> : null}
+                {cancelling ? 'Membatalkan…' : 'Batalkan pesanan'}
               </button>
+            </>
+          ) : null
+        }
+      >
+        {cancelModalOrder && (
+          <>
+            <p className="sheet__desc">
+              Batalkan <span className="mono">{cancelModalOrder.orderNumber}</span>? Pembatalan
+              tercatat permanen di riwayat audit.
+            </p>
+            {cancelModalOrder.status === 'selesai' && isStaff && (
+              <p className="notice">Hanya super admin yang dapat membatalkan pesanan selesai</p>
+            )}
+            <div className="field">
+              <label htmlFor={reasonId} className="field__label">
+                Alasan pembatalan (wajib)
+              </label>
+              <textarea
+                id={reasonId}
+                className="input"
+                rows={3}
+                value={cancelReason}
+                onChange={(e) => {
+                  setCancelReason(e.currentTarget.value);
+                  setCancelError('');
+                }}
+                aria-invalid={Boolean(cancelError)}
+                aria-describedby={`${reasonId}-err`}
+                aria-required="true"
+                disabled={cancelling}
+              />
+              <p id={`${reasonId}-err`} className="field__error" role={cancelError ? 'alert' : undefined}>
+                {cancelError}
+              </p>
             </div>
-          </div>
+          </>
         )}
-      </Modal>
-
-      {/* Floating Action Button */}
-      <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] left-0 right-0 max-w-md mx-auto pointer-events-none z-40 px-4 flex justify-end">
-        <button
-          type="button"
-          onClick={openNewOrder}
-          className="pointer-events-auto w-12 h-12 rounded-full bg-gradient-to-r from-primary to-teal-600 shadow-lg shadow-primary/30 flex items-center justify-center cursor-pointer border-0 active:scale-90 hover:brightness-105 transition-all text-white"
-          aria-label="Buat pesanan baru"
-        >
-          <PlusIcon size={22} color="white" />
-        </button>
-      </div>
-    </PageContainer>
+      </BottomSheet>
+    </div>
   );
 }

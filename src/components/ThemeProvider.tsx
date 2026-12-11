@@ -1,13 +1,17 @@
+import { useEffect } from 'react';
 import { MantineProvider, createTheme, colorsTuple } from '@mantine/core';
+import type { CSSVariablesResolver } from '@mantine/core';
 import { useThemeStore } from '../stores/themeStore';
 
 const theme = createTheme({
   primaryColor: 'primary',
   primaryShade: 6,
   defaultRadius: 'md',
-  fontFamily:
-    '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  // Faces come from the design tokens (src/styles/tokens.css), one source of truth.
+  fontFamily: 'var(--font-body)',
+  fontFamilyMonospace: 'var(--font-outlier)',
   headings: {
+    fontFamily: 'var(--font-display)',
     fontWeight: '700',
   },
   colors: {
@@ -97,26 +101,38 @@ const theme = createTheme({
       '#064e3b',
     ]),
   },
-  components: {
-    Modal: {
-      defaultProps: {
-        centered: true,
-        radius: 'lg',
-        padding: 'md',
-        overlayProps: { backgroundOpacity: 0.55 },
-      },
-    },
-    Textarea: {
-      defaultProps: { radius: 'md' },
-    },
+});
+
+// Mantine's global CSS is unlayered, so its body colours would win over the
+// token ground. Point them at the tokens instead; both schemes read the same
+// variables, which tokens.css switches under .dark.
+const resolver: CSSVariablesResolver = () => ({
+  variables: {},
+  light: {
+    '--mantine-color-body': 'var(--color-paper)',
+    '--mantine-color-text': 'var(--color-ink)',
+    '--mantine-color-dimmed': 'var(--color-ink-2)',
+  },
+  dark: {
+    '--mantine-color-body': 'var(--color-paper)',
+    '--mantine-color-text': 'var(--color-ink)',
+    '--mantine-color-dimmed': 'var(--color-ink-2)',
   },
 });
+
+// The browser bar takes the page's paper colour: --color-paper in tokens.css,
+// light and dark, as hex because theme-color does not read CSS variables.
+const THEME_COLOR = { light: '#faf7ef', dark: '#090f0d' } as const;
 
 export default function ThemeProvider({ children }: { children: React.ReactNode }) {
   const colorScheme = useThemeStore((s) => s.colorScheme);
 
+  useEffect(() => {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[colorScheme]);
+  }, [colorScheme]);
+
   return (
-    <MantineProvider theme={theme} forceColorScheme={colorScheme}>
+    <MantineProvider theme={theme} forceColorScheme={colorScheme} cssVariablesResolver={resolver}>
       {children}
     </MantineProvider>
   );

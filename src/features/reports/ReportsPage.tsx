@@ -1,14 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   PageContainer,
-  StatCard,
-  SectionTitle,
   FilterChip,
   ChartCustomTooltip,
 } from "../../components";
 import { useOrderStore } from "../../stores/orderStore";
 import { useNavStore } from "../../stores/navStore";
-import { CHART_COLORS, ORDER_SOURCES } from "../../constants";
+import { ORDER_SOURCES } from "../../constants";
 import {
   addDays,
   computeDaySummary,
@@ -19,9 +17,7 @@ import {
   todayKey,
 } from "../../utils";
 import { BarChart } from "@mantine/charts";
-import { useMediaQuery } from "@mantine/hooks";
-import { FileBarChartIcon, ChevronRightIcon } from "../../utils/icons";
-import PlatformBadge from "../../components/PlatformBadge";
+import { FileBarChartIcon, ChevronRightIcon, InfoIcon } from "../../utils/icons";
 import { useAuthStore } from "../../stores/authStore";
 import { reportService } from "../../services/supabaseService";
 import { isSupabaseConfigured } from "../../lib/supabase";
@@ -67,7 +63,7 @@ export default function ReportsPage() {
   const user = useAuthStore((s) => s.user);
   const orders = useOrderStore((s) => s.orders);
   const [period, setPeriod] = useState<Period>("today");
-  const isMobile = useMediaQuery("(max-width: 640px)");
+  const uid = useId();
 
   const isStaff = user?.role === "staff";
   const isOwner = user?.role === "owner" || user?.role === "super_admin";
@@ -227,64 +223,26 @@ export default function ReportsPage() {
     });
   }, [isLongPeriod, rpcSalesSummary, period, orders]);
 
-  const stats = [
-    {
-      label: "Total Pesanan",
-      value: summary.totalOrders,
-      icon: "orders",
-      color: "blue" as const,
-      onClick: () => navigate("orders"),
-    },
-    {
-      label: "Gross Penjualan",
-      value: summary.grossSales,
-      icon: "dollar",
-      color: "primary" as const,
-      isPrice: true,
-    },
-    {
-      label: "Pesanan Selesai",
-      value: summary.completedCount,
-      icon: "check",
-      color: "teal" as const,
-      onClick: () => navigate("orders"),
-    },
-    {
-      label: "Dibatalkan",
-      value: summary.cancelledCount,
-      icon: "cancel",
-      color: "red" as const,
-      onClick: () => navigate("orders"),
-    },
-    {
-      label: "Belum Dibayar",
-      value: summary.unpaidCount,
-      icon: "wallet",
-      color: "amber" as const,
-      onClick: () => navigate("orders"),
-    },
-    {
-      label: "Rata-rata Pesanan",
-      value: summary.avgOrderValue,
-      icon: "trending",
-      color: "purple" as const,
-      isPrice: true,
-    },
+  const ledger = [
+    { label: "Total Pesanan", value: summary.totalOrders },
+    { label: "Selesai", value: summary.completedCount },
+    { label: "Dibatalkan", value: summary.cancelledCount },
+    { label: "Belum Dibayar", value: summary.unpaidCount },
   ];
+  const maxSales = Math.max(1, ...ORDER_SOURCES.map((src) => summary.byPlatform[src.value].sales));
+  const chartTitle = isLongPeriod
+    ? `Grafik Penjualan (${periodLabel(period)})`
+    : "Pendapatan 7 Hari Terakhir";
 
   return (
     <PageContainer>
-      <section className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <SectionTitle title="Laporan Penjualan" />
-          {isStaff && (
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-              Staff
-            </span>
-          )}
-        </div>
+      <header className="screen-head">
+        <h1 className="screen-title">Laporan Penjualan</h1>
+        {isStaff && <span className="tag tag--note">Staff</span>}
+      </header>
 
-        <div className="flex gap-1.5 flex-nowrap overflow-x-auto pb-1 hide-scrollbar">
+      <div className="flex flex-col gap-1">
+        <div className="chip-row" role="group" aria-label="Periode">
           {PERIODS.map((p) => (
             <FilterChip
               key={p.key}
@@ -294,206 +252,191 @@ export default function ReportsPage() {
             />
           ))}
         </div>
+        <p className="text-sm text-ink-2" aria-live="polite">
+          {periodLabel(period)}
+        </p>
+      </div>
 
-        <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-          <span>{periodLabel(period)}</span>
-          {isOwner && isLongPeriod && (
-            <span className="text-teal-600 dark:text-teal-400 font-medium">
-              Agregat RPC get_sales_summary
-            </span>
-          )}
-        </div>
+      {isOwner && isLongPeriod && (
+        <p className="notice">
+          <InfoIcon size={18} aria-hidden="true" />
+          <span>
+            Menampilkan data omzet &amp; grafik untuk rentang &gt; 7 hari yang dihimpun dari server
+            melalui <span className="mono">get_sales_summary</span>.
+          </span>
+        </p>
+      )}
 
-        {isOwner && isLongPeriod && (
-          <div className="text-[11px] text-teal-700 dark:text-teal-300 bg-teal-50/80 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900 rounded-lg px-3 py-1.5">
-            Menampilkan data omzet & grafik untuk rentang &gt; 7 hari yang
-            dihimpun dari server melalui <b>get_sales_summary</b>.
-          </div>
-        )}
+      <div className="hero-fig">
+        <span className="hero-fig__label">Gross Penjualan</span>
+        <span className="hero-fig__value">{formatCurrency(summary.grossSales)}</span>
+        <span className="hero-fig__note">
+          Rata-rata pesanan {formatCurrency(summary.avgOrderValue)}
+        </span>
+      </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          {stats.map((stat) => (
-            <StatCard key={stat.label} {...stat} />
-          ))}
-        </div>
+      <div className="ledger ledger--nav">
+        {ledger.map((cell) => (
+          <button
+            key={cell.label}
+            type="button"
+            className="ledger__cell"
+            onClick={() => navigate("orders")}
+          >
+            <span className="ledger__label">{cell.label}</span>
+            <span className="ledger__value">{cell.value}</span>
+          </button>
+        ))}
+      </div>
 
-        <div>
-          <SectionTitle
-            title={
-              isLongPeriod
-                ? `Grafik Penjualan (${periodLabel(period)})`
-                : "Pendapatan 7 Hari Terakhir"
-            }
+      <section className="section" aria-labelledby={`${uid}-chart`}>
+        <h2 id={`${uid}-chart`} className="section-title">
+          {chartTitle}
+        </h2>
+        <div className="chart-card">
+          <ul className="chart-legend">
+            <li>
+              <span
+                className="chart-legend__key"
+                style={{ background: "var(--color-chart-context)" }}
+                aria-hidden="true"
+              />
+              Gross
+            </li>
+            <li>
+              <span
+                className="chart-legend__key"
+                style={{ background: "var(--color-chart-strong)" }}
+                aria-hidden="true"
+              />
+              Selesai
+            </li>
+          </ul>
+          <BarChart
+            h={220}
+            data={chartSeries}
+            dataKey="date"
+            series={[
+              { name: "penjualan", color: "var(--color-chart-context)", label: "Gross" },
+              { name: "selesai", color: "var(--color-chart-strong)", label: "Selesai" },
+            ]}
+            tickLine="none"
+            gridAxis="x"
+            gridColor="var(--color-rule)"
+            textColor="var(--color-muted)"
+            strokeDasharray="0"
+            withTooltip
+            tooltipAnimationDuration={0}
+            tooltipProps={{
+              content: (props) => (
+                <ChartCustomTooltip
+                  {...props}
+                  seriesLabels={{ penjualan: "Gross", selesai: "Selesai" }}
+                  valueFormatter={(v) => formatCurrency(Number(v))}
+                />
+              ),
+              allowEscapeViewBox: { x: false, y: false },
+              offset: 8,
+              wrapperStyle: { zIndex: 40, pointerEvents: "none" },
+            }}
+            xAxisProps={{ tickMargin: 8, tick: { fontSize: 12, fill: "var(--color-muted)" } }}
+            yAxisProps={{
+              tickFormatter: (v: number) => formatChartYAxis(Number(v)),
+              tick: { fontSize: 12, fill: "var(--color-muted)" },
+              width: 44,
+            }}
+            barChartProps={{ margin: { top: 8, right: 12, left: -8, bottom: 0 }, barGap: 2, barSize: 16 }}
+            valueFormatter={(v) => formatCompact(Number(v))}
+            barProps={{ radius: [4, 4, 0, 0] }}
           />
-          <div className="p-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
-            <BarChart
-              h={isMobile ? 180 : 250}
-              data={chartSeries}
-              dataKey="date"
-              series={[
-                {
-                  name: "penjualan",
-                  color: CHART_COLORS.revenue,
-                  label: "Gross",
-                },
-                {
-                  name: "selesai",
-                  color: CHART_COLORS.completed,
-                  label: "Selesai",
-                },
-              ]}
-              tickLine="y"
-              gridAxis="x"
-              withTooltip
-              tooltipProps={{
-                content: (props) => (
-                  <ChartCustomTooltip
-                    {...props}
-                    seriesLabels={{ penjualan: "Gross", selesai: "Selesai" }}
-                    valueFormatter={(v) => formatCurrency(Number(v))}
-                  />
-                ),
-                allowEscapeViewBox: { x: false, y: false },
-                offset: 8,
-                position: undefined,
-                wrapperStyle: { zIndex: 40, pointerEvents: "none" },
-              }}
-              xAxisProps={{
-                tickMargin: 8,
-                tick: { fontSize: 10, fill: "#6b7280" },
-              }}
-              yAxisProps={{
-                tickFormatter: (v: number) => formatChartYAxis(Number(v)),
-                tick: { fontSize: 10, fill: "#6b7280" },
-                width: isMobile ? 42 : 52,
-              }}
-              barChartProps={{
-                margin: {
-                  top: 8,
-                  right: 8,
-                  left: isMobile ? -10 : -4,
-                  bottom: 0,
-                },
-              }}
-              valueFormatter={(v) => formatCompact(Number(v))}
-              barProps={{
-                barSize: isMobile ? 10 : 16,
-                radius: [4, 4, 0, 0],
-              }}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4">
-          <div>
-            <SectionTitle title="Total per Platform" />
-            <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
-              <div className="flex flex-col divide-y divide-gray-100 dark:divide-gray-700">
-                {ORDER_SOURCES.map((source) => {
-                  const data = summary.byPlatform[source.value];
-                  const maxSales = Math.max(
-                    1,
-                    ...ORDER_SOURCES.map(
-                      (s) => summary.byPlatform[s.value].sales,
-                    ),
-                  );
-                  const pct = summary.byPlatform[source.value].sales / maxSales;
-                  return (
-                    <div
-                      key={source.value}
-                      onClick={() => navigate("orders")}
-                      className="px-3.5 py-3 hover:bg-gray-50 dark:hover:bg-gray-750 cursor-pointer transition-colors group"
-                      title={`Lihat pesanan ${source.label}`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <PlatformBadge
-                            source={source.value}
-                            showLabel={false}
-                          />
-                          <span className="text-xs text-gray-500 dark:text-gray-400 truncate group-hover:text-primary-700 dark:group-hover:text-primary-400 transition-colors">
-                            {source.label} · {data.orders} pesanan
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span className="font-semibold text-sm dark:text-gray-100 whitespace-nowrap">
-                            {formatCurrency(data.sales)}
-                          </span>
-                          <ChevronRightIcon
-                            size={14}
-                            className="text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300 group-hover:translate-x-0.5 transition-all"
-                          />
-                        </div>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-primary"
-                          style={{ width: `${Math.round(pct * 100)}%` }}
-                        />
-                      </div>
-                      <div className="flex gap-3 mt-1 text-[11px] text-gray-400">
-                        <span>{data.cancelled} dibatalkan</span>
-                        <span>{data.unpaid} belum dibayar</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <SectionTitle title="Menu Terlaris" />
-            <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
-              <div className="flex flex-col divide-y divide-gray-100 dark:divide-gray-700">
-                {bestSelling.length === 0 && (
-                  <p className="p-4 text-sm text-gray-500 dark:text-gray-400">
-                    Tidak ada data penjualan untuk periode ini.
-                  </p>
-                )}
-                {bestSelling.map((item, i) => (
-                  <div
-                    key={item.menuId}
-                    onClick={() => navigate("menu")}
-                    className="flex items-center justify-between gap-2 px-3.5 py-3 hover:bg-gray-50 dark:hover:bg-gray-750 cursor-pointer transition-colors group"
-                    title="Buka menu"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-6 h-6 rounded-full bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 text-xs font-bold flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                        {i + 1}
-                      </span>
-                      <span className="text-sm font-medium dark:text-gray-100 truncate group-hover:text-primary-700 dark:group-hover:text-primary-400 transition-colors">
-                        {item.name}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
-                        {item.quantity} pcs
-                      </span>
-                      <ChevronRightIcon
-                        size={14}
-                        className="text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-colors"
-                      />
-                    </div>
-                  </div>
+          <details className="chart-table">
+            <summary>Lihat sebagai tabel</summary>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Tanggal</th>
+                  <th scope="col">Gross</th>
+                  <th scope="col">Selesai</th>
+                </tr>
+              </thead>
+              <tbody>
+                {chartSeries.map((d, i) => (
+                  <tr key={`${d.date}-${i}`}>
+                    <td>{d.date}</td>
+                    <td>{formatCurrency(d.penjualan)}</td>
+                    <td>{formatCurrency(d.selesai)}</td>
+                  </tr>
                 ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3.5 flex items-start gap-2.5">
-          <FileBarChartIcon
-            size={16}
-            color="#6b7280"
-            className="shrink-0 mt-0.5"
-          />
-          <p className="text-xs text-gray-500 dark:text-gray-400 leading-snug">
-            Laporan dihitung dari data pesanan yang tercatat. Gross tidak
-            memperhitungkan biaya layanan/komisi platform.
-          </p>
+              </tbody>
+            </table>
+          </details>
         </div>
       </section>
+
+      <section className="section" aria-labelledby={`${uid}-platform`}>
+        <h2 id={`${uid}-platform`} className="section-title">
+          Total per Platform
+        </h2>
+        <ul className="list">
+          {ORDER_SOURCES.map((source) => {
+            const data = summary.byPlatform[source.value];
+            return (
+              <li key={source.value}>
+                <button
+                  type="button"
+                  className="row"
+                  onClick={() => navigate("orders")}
+                  aria-label={`Lihat pesanan ${source.label}: ${data.orders} pesanan, ${formatCurrency(data.sales)}`}
+                >
+                  <span className="row__name">{source.label}</span>
+                  <span className="row__value">{formatCurrency(data.sales)}</span>
+                  <span className="meter" aria-hidden="true">
+                    <span
+                      className="meter__fill"
+                      style={{ width: `${Math.round((data.sales / maxSales) * 100)}%` }}
+                    />
+                  </span>
+                  <span className="row__meta">
+                    <span>{data.orders} pesanan</span>
+                    <span>{data.cancelled} dibatalkan</span>
+                    <span>{data.unpaid} belum dibayar</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section className="section" aria-labelledby={`${uid}-top`}>
+        <h2 id={`${uid}-top`} className="section-title">
+          Menu Terlaris
+        </h2>
+        {bestSelling.length === 0 ? (
+          <p className="list__empty list">Tidak ada data penjualan untuk periode ini.</p>
+        ) : (
+          <ol className="list">
+            {bestSelling.map((item, i) => (
+              <li key={item.menuId}>
+                <button type="button" className="row row--rank" onClick={() => navigate("menu")}>
+                  <span className="row__no">{i + 1}</span>
+                  <span className="row__name">{item.name}</span>
+                  <span className="row__value">{item.quantity} pcs</span>
+                  <ChevronRightIcon size={18} className="row__chev" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <p className="notice">
+        <FileBarChartIcon size={18} aria-hidden="true" />
+        <span>
+          Laporan dihitung dari data pesanan yang tercatat. Gross tidak memperhitungkan biaya
+          layanan/komisi platform.
+        </span>
+      </p>
     </PageContainer>
   );
 }

@@ -1,69 +1,125 @@
-import { useNavStore } from "../stores/navStore";
-import { NAV_ITEMS } from "../constants";
-import type { NavPage } from "../types";
+import { useState, type ComponentType } from 'react';
+import { useNavStore } from '../stores/navStore';
+import { useAuthStore } from '../stores/authStore';
+import type { NavPage } from '../types';
 import {
   CalculatorIcon,
-  DashboardIcon,
+  ChartIcon,
+  HomeIcon,
   MenuIcon,
+  MoreIcon,
   OrdersIcon,
-  ReportsIcon,
+  PlusIcon,
   SettingsIcon,
-} from "../utils/icons";
+} from '../utils/icons';
+import BottomSheet from './ui/BottomSheet';
 
-const iconMap: Record<
-  string,
-  React.ComponentType<{ size?: number; color?: string }>
-> = {
-  dashboard: DashboardIcon,
-  orders: OrdersIcon,
-  menu: MenuIcon,
-  calculator: CalculatorIcon,
-  reports: ReportsIcon,
-  settings: SettingsIcon,
+interface Destination {
+  page: NavPage;
+  label: string;
+  Icon: ComponentType<{ size?: number; 'aria-hidden'?: boolean | 'true' }>;
+}
+
+const DEST: Record<NavPage, Destination> = {
+  dashboard: { page: 'dashboard', label: 'Beranda', Icon: HomeIcon },
+  orders: { page: 'orders', label: 'Pesanan', Icon: OrdersIcon },
+  reports: { page: 'reports', label: 'Laporan', Icon: ChartIcon },
+  menu: { page: 'menu', label: 'Menu', Icon: MenuIcon },
+  calculator: { page: 'calculator', label: 'Kalkulator', Icon: CalculatorIcon },
+  settings: { page: 'settings', label: 'Pengaturan', Icon: SettingsIcon },
 };
 
+/**
+ * Five slots: Beranda, Pesanan, the new-order key, one slot by role, Lainnya.
+ * The owner reads reports daily; a cashier marks menu items sold out during service.
+ * Every destination stays reachable for both roles; only the order differs.
+ */
+function slotsFor(isOwner: boolean): { fourth: Destination; more: Destination[] } {
+  return isOwner
+    ? { fourth: DEST.reports, more: [DEST.menu, DEST.calculator, DEST.settings] }
+    : { fourth: DEST.menu, more: [DEST.reports, DEST.calculator, DEST.settings] };
+}
+
 export default function BottomNavbar() {
-  const currentPage = useNavStore((state) => state.currentPage);
-  const navigate = useNavStore((state) => state.navigate);
+  const currentPage = useNavStore((s) => s.currentPage);
+  const navigate = useNavStore((s) => s.navigate);
+  const openNewOrder = useNavStore((s) => s.openNewOrder);
+  const role = useAuthStore((s) => s.user?.role);
+  const isOwner = role === 'owner' || role === 'super_admin';
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const { fourth, more } = slotsFor(isOwner);
+  const moreActive = more.some((d) => d.page === currentPage);
+
+  const tab = (d: Destination) => (
+    <button
+      key={d.page}
+      type="button"
+      className="tab"
+      aria-current={currentPage === d.page ? 'page' : undefined}
+      onClick={() => navigate(d.page)}
+    >
+      <span className="tab__icon">
+        <d.Icon size={22} aria-hidden="true" />
+      </span>
+      <span className="tab__label">{d.label}</span>
+    </button>
+  );
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 h-[60px] box-content bg-white/95 dark:bg-gray-800/95 backdrop-blur-md border-t border-gray-200 dark:border-gray-700 pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_12px_rgba(0,0,0,0.06)]">
-      <div className="flex items-center justify-between w-full max-w-md mx-auto px-1 h-[60px]">
-        {NAV_ITEMS.map((item) => {
-          const Icon = iconMap[item.icon] ?? DashboardIcon;
-          const isActive = currentPage === item.page;
+    <>
+      <nav className="tabbar" aria-label="Navigasi utama">
+        <div className="tabbar__row">
+          {tab(DEST.dashboard)}
+          {tab(DEST.orders)}
+          <button
+            type="button"
+            className="tab tab--new"
+            onClick={openNewOrder}
+            aria-label="Pesanan baru"
+            data-testid="open-new-order"
+          >
+            <span className="tab__key">
+              <PlusIcon size={24} aria-hidden="true" />
+            </span>
+            <span className="tab__label" aria-hidden="true">Baru</span>
+          </button>
+          {tab(fourth)}
+          <button
+            type="button"
+            className="tab"
+            aria-current={moreActive ? 'page' : undefined}
+            aria-haspopup="dialog"
+            onClick={() => setMoreOpen(true)}
+          >
+            <span className="tab__icon">
+              <MoreIcon size={22} aria-hidden="true" />
+            </span>
+            <span className="tab__label">Lainnya</span>
+          </button>
+        </div>
+      </nav>
 
-          return (
-            <button
-              key={item.page}
-              type="button"
-              aria-current={isActive ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center flex-1 min-w-0 h-full py-1 px-0.5 rounded-xl transition-all duration-150 cursor-pointer border-0 active:scale-90 ${
-                isActive
-                  ? "text-primary-700 dark:text-primary-300 font-bold"
-                  : "text-gray-500 dark:text-gray-400 font-medium hover:text-gray-700 dark:hover:text-gray-200"
-              }`}
-              onClick={() => navigate(item.page as NavPage)}
-            >
-              <div
-                className={`p-1 rounded-xl transition-all duration-200 ${
-                  isActive
-                    ? "bg-primary-100 dark:bg-primary-950/80 text-primary shadow-xs shadow-primary-500/10 scale-105"
-                    : "hover:bg-gray-100 dark:hover:bg-gray-750"
-                }`}
+      <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Lainnya">
+        <ul className="sheet-list">
+          {more.map((d) => (
+            <li key={d.page}>
+              <button
+                type="button"
+                className="sheet-list__item"
+                aria-current={currentPage === d.page ? 'page' : undefined}
+                onClick={() => {
+                  setMoreOpen(false);
+                  navigate(d.page);
+                }}
               >
-                <Icon size={19} color={isActive ? "#059669" : "#6b7280"} />
-              </div>
-              <span className="text-[10px] leading-tight truncate mt-0.5 max-w-full text-center flex items-center gap-0.5">
-                {item.label}
-              </span>
-              {isActive && (
-                <span className="w-1 h-1 rounded-full bg-primary dark:bg-primary-400 mt-0.5" />
-              )}
-            </button>
-          );
-        })}
-      </div>
-    </nav>
+                <d.Icon size={22} aria-hidden="true" />
+                {d.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </BottomSheet>
+    </>
   );
 }

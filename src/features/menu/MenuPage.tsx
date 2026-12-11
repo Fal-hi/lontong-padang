@@ -1,23 +1,21 @@
-import { useState } from 'react';
-import { Modal } from '@mantine/core';
+import { useId, useState } from 'react';
 import {
   PageContainer,
-  SectionTitle,
   SearchBar,
   Toggle,
   FilterChip,
+  EmptyState,
 } from '../../components';
+import BottomSheet from '../../components/ui/BottomSheet';
 import { useMenuStore } from '../../stores/menuStore';
 import { useStoreStore } from '../../stores/storeStore';
 import { MENU_CATEGORIES } from '../../constants';
-import type { MenuProduct } from '../../types';
 import { formatCurrency } from '../../utils';
 import { notify } from '../../stores/notificationStore';
-import { PlusIcon } from '../../utils/icons';
+import { MenuIcon, PlusIcon } from '../../utils/icons';
 
 export default function MenuPage() {
   const products = useMenuStore((s) => s.products);
-  const addons = useMenuStore((s) => s.addons);
   const toggleAvailable = useMenuStore((s) => s.toggleAvailable);
   const toggleActive = useMenuStore((s) => s.toggleActive);
   const addProduct = useMenuStore((s) => s.addProduct);
@@ -30,8 +28,10 @@ export default function MenuPage() {
   const [addName, setAddName] = useState('');
   const [addCategory, setAddCategory] = useState('Lontong');
   const [addPrice, setAddPrice] = useState('');
-  const [addAddonIds, setAddAddonIds] = useState<string[]>([]);
   const [addError, setAddError] = useState('');
+  // Which field the error belongs to, so only that field is marked and focused.
+  const [addErrorField, setAddErrorField] = useState<'name' | 'price' | null>(null);
+  const uid = useId();
 
   const filtered = products.filter((p) => {
     const matchesSearch =
@@ -45,11 +45,15 @@ export default function MenuPage() {
     const price = Number(addPrice.replace(/[^0-9]/g, ''));
     if (!addName.trim()) {
       setAddError('Nama menu wajib diisi');
+      setAddErrorField('name');
+      document.getElementById(`${uid}-name`)?.focus();
       notify.warning('Nama menu wajib diisi', 'Data Tidak Lengkap');
       return;
     }
     if (!price || price <= 0) {
       setAddError('Harga harus lebih dari 0');
+      setAddErrorField('price');
+      document.getElementById(`${uid}-price`)?.focus();
       notify.warning('Harga harus lebih dari 0', 'Data Tidak Lengkap');
       return;
     }
@@ -58,34 +62,29 @@ export default function MenuPage() {
       name: addName.trim(),
       category: addCategory,
       price,
-      addonIds: addAddonIds,
+      addonIds: [],
     });
     notify.success(`Menu "${addName.trim()}" berhasil ditambahkan ke daftar!`, 'Menu Baru');
     setAddOpen(false);
     setAddName('');
     setAddPrice('');
-    setAddAddonIds([]);
     setAddError('');
+    setAddErrorField(null);
   };
-
-  const addonNames = (record: MenuProduct) =>
-    record.addonIds
-      .map((id) => addons.find((a) => a.id === id)?.name)
-      .filter(Boolean)
-      .join(', ');
 
   return (
     <PageContainer>
-      <section className="flex flex-col gap-3">
-        <SectionTitle title="Daftar Menu" />
+      <div className="screen--fab flex flex-col gap-4">
+        <h1 className="screen-title">Daftar Menu</h1>
 
         <SearchBar
           value={search}
           onChange={setSearch}
           placeholder="Cari lontong, minuman, dll..."
+          label="Cari menu"
         />
 
-        <div className="flex gap-1.5 flex-nowrap overflow-x-auto pb-1 hide-scrollbar">
+        <div className="chip-row" role="group" aria-label="Kategori">
           {MENU_CATEGORIES.map((category) => (
             <FilterChip
               key={category}
@@ -96,56 +95,28 @@ export default function MenuPage() {
           ))}
         </div>
 
-        <span className="text-xs text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-ink-2" aria-live="polite">
           {filtered.length} item menu
-        </span>
+        </p>
 
-        <div className="flex flex-col gap-2.5">
-          {filtered.map((record) => {
-            const borderStyle = !record.active
-              ? "border-l-4 border-l-gray-400 opacity-60 bg-gray-50/50 dark:bg-gray-800/50"
-              : !record.available
-                ? "border-l-4 border-l-danger-500 bg-danger-50/20 dark:bg-danger-950/20"
-                : "border-l-4 border-l-primary-500 hover:shadow-md hover:border-primary-300 transition-all duration-200";
-
-            return (
-              <div
-                key={record.id}
-                className={`p-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex items-center justify-between gap-3 shadow-xs ${borderStyle}`}
-              >
-                <div className="flex flex-col gap-1 min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-semibold text-sm dark:text-gray-100">
-                      {record.name}
-                    </span>
-                    {!record.active && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300">
-                        Nonaktif
-                      </span>
-                    )}
-                    {!record.available && record.active && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-danger-100 dark:bg-danger-900/30 text-danger-700 dark:text-danger-400">
-                        Habis
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-primary-700 dark:text-primary-400">
-                      {formatCurrency(record.price)}
-                    </span>
-                    <span className="text-[11px] text-gray-400">·</span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">
-                      {record.category}
-                    </span>
-                  </div>
-                  {record.addonIds.length > 0 && (
-                    <span className="text-[11px] text-gray-400 truncate">
-                      Tambahan: {addonNames(record)}
-                    </span>
-                  )}
+        {filtered.length > 0 ? (
+          <ul className="list">
+            {filtered.map((record) => (
+              <li key={record.id} className="menu-row" data-active={record.active}>
+                <div className="menu-row__info">
+                  <span className="menu-row__name">{record.name}</span>
+                  <span className="menu-row__meta">
+                    <span className="num font-medium text-ink">{formatCurrency(record.price)}</span>
+                    <span>{record.category}</span>
+                  </span>
+                  {!record.active ? (
+                    <span className="tag tag--void">Nonaktif</span>
+                  ) : !record.available ? (
+                    <span className="tag tag--unpaid">Habis</span>
+                  ) : null}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="flex flex-col items-center gap-1 p-1.5 rounded-xl bg-gray-50 dark:bg-gray-700/60 border border-gray-100 dark:border-gray-700">
+                <div className="menu-row__switches">
+                  <div className="menu-row__switch">
                     <Toggle
                       checked={record.available}
                       disabled={!record.active}
@@ -157,19 +128,11 @@ export default function MenuPage() {
                           "Ketersediaan Menu",
                         );
                       }}
-                      label="Tersedia"
+                      label={`Tersedia: ${record.name}`}
                     />
-                    <span
-                      className={`text-[9px] font-semibold leading-none ${
-                        record.available && record.active
-                          ? "text-primary dark:text-primary-400"
-                          : "text-gray-400"
-                      }`}
-                    >
-                      {record.available ? "Tersedia" : "Habis"}
-                    </span>
+                    <span aria-hidden="true">{record.available ? 'Tersedia' : 'Habis'}</span>
                   </div>
-                  <div className="flex flex-col items-center gap-1 p-1.5 rounded-xl bg-gray-50 dark:bg-gray-700/60 border border-gray-100 dark:border-gray-700">
+                  <div className="menu-row__switch">
                     <Toggle
                       checked={record.active}
                       onChange={() => {
@@ -180,147 +143,105 @@ export default function MenuPage() {
                           "Status Menu",
                         );
                       }}
-                      label="Aktif"
+                      label={`Aktif: ${record.name}`}
                     />
-                    <span
-                      className={`text-[9px] font-semibold leading-none ${
-                        record.active
-                          ? "text-primary dark:text-primary-400"
-                          : "text-gray-400"
-                      }`}
-                    >
-                      {record.active ? "Aktif" : "Off"}
-                    </span>
+                    <span aria-hidden="true">{record.active ? 'Aktif' : 'Off'}</span>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {filtered.length === 0 && (
-          <div className="p-6 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-            <div className="flex flex-col items-center gap-2 text-center">
-              <span className="text-3xl">🍲</span>
-              <span className="font-medium text-sm text-gray-500 dark:text-gray-400">
-                Tidak ada item menu ditemukan
-              </span>
-              <span className="text-xs text-gray-500 dark:text-gray-400">
-                Coba ubah kata kunci pencarian atau tambah menu baru
-              </span>
-            </div>
-          </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState
+            icon={<MenuIcon size={28} />}
+            title="Tidak ada item menu ditemukan"
+            description="Coba ubah kata kunci pencarian atau tambah menu baru"
+          />
         )}
-      </section>
+      </div>
 
-      {/* Floating Action Button */}
-      <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] left-0 right-0 max-w-md mx-auto pointer-events-none z-40 px-4 flex justify-end">
+      <div className="fab-dock">
         <button
           type="button"
+          className="btn btn--primary"
+          aria-haspopup="dialog"
           onClick={() => {
             setAddError('');
+            setAddErrorField(null);
             setAddOpen(true);
           }}
-          className="pointer-events-auto w-12 h-12 rounded-full bg-gradient-to-r from-primary to-teal-600 shadow-lg shadow-primary/30 flex items-center justify-center cursor-pointer border-0 active:scale-90 hover:brightness-105 transition-all text-white"
-          aria-label="Tambah menu"
         >
-          <PlusIcon size={22} color="white" />
+          <PlusIcon size={20} aria-hidden="true" />
+          Tambah menu
         </button>
       </div>
 
-      <Modal
-        opened={addOpen}
+      <BottomSheet
+        open={addOpen}
         onClose={() => setAddOpen(false)}
         title="Tambah Menu"
-        centered
-        styles={{ body: { maxHeight: '75vh', overflowY: 'auto' } }}
-      >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Nama Menu
-            </label>
-            <input
-              type="text"
-              value={addName}
-              onChange={(e) => setAddName(e.target.value)}
-              placeholder="Contoh: Lontong Sayur Gulai Cubadak"
-              className="w-full py-2.5 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Kategori
-            </label>
-            <select
-              value={addCategory}
-              onChange={(e) => setAddCategory(e.target.value)}
-              className="w-full py-2.5 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none"
-            >
-              {MENU_CATEGORIES.filter((c) => c !== 'Semua').map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Harga (Rp)
-            </label>
-            <input
-              type="number"
-              min={0}
-              value={addPrice}
-              onChange={(e) => setAddPrice(e.target.value)}
-              placeholder="10000"
-              className="w-full py-2.5 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Tambahan tersedia
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {addons.map((addon) => {
-                const checked = addAddonIds.includes(addon.id);
-                return (
-                  <button
-                    key={addon.id}
-                    type="button"
-                    onClick={() =>
-                      setAddAddonIds((prev) =>
-                        checked
-                          ? prev.filter((id) => id !== addon.id)
-                          : [...prev, addon.id],
-                      )
-                    }
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                      checked
-                        ? 'bg-primary border-primary text-white'
-                        : 'bg-white dark:bg-gray-700 border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300'
-                    }`}
-                  >
-                    {addon.name} ({formatCurrency(addon.price)})
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          {addError && (
-            <span className="text-xs text-danger dark:text-danger-400">
-              {addError}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={handleAdd}
-            className="w-full py-3 rounded-xl bg-primary text-white font-bold text-sm cursor-pointer hover:opacity-90 transition-opacity border-0 mt-1 active:scale-98"
-          >
+        testId="add-menu-sheet"
+        footer={
+          <button type="button" className="btn btn--primary btn--lg" onClick={handleAdd}>
             Simpan Menu
           </button>
+        }
+      >
+        <div className="field">
+          <label htmlFor={`${uid}-name`} className="field__label">
+            Nama Menu
+          </label>
+          <input
+            id={`${uid}-name`}
+            type="text"
+            className="input"
+            value={addName}
+            onChange={(e) => setAddName(e.target.value)}
+            placeholder="Contoh: Lontong Sayur Gulai Cubadak"
+            autoComplete="off"
+            aria-invalid={addErrorField === 'name'}
+            aria-describedby={addErrorField === 'name' ? `${uid}-err` : undefined}
+          />
         </div>
-      </Modal>
+        <div className="field">
+          <label htmlFor={`${uid}-cat`} className="field__label">
+            Kategori
+          </label>
+          <select
+            id={`${uid}-cat`}
+            className="input"
+            value={addCategory}
+            onChange={(e) => setAddCategory(e.target.value)}
+          >
+            {MENU_CATEGORIES.filter((c) => c !== 'Semua').map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor={`${uid}-price`} className="field__label">
+            Harga (Rp)
+          </label>
+          <input
+            id={`${uid}-price`}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            className="input num"
+            value={addPrice}
+            onChange={(e) => setAddPrice(e.target.value.replace(/[^0-9]/g, ''))}
+            placeholder="10000"
+            autoComplete="off"
+            aria-invalid={addErrorField === 'price'}
+            aria-describedby={addErrorField === 'price' ? `${uid}-err` : undefined}
+          />
+        </div>
+        <p id={`${uid}-err`} className="field__error" role={addError ? 'alert' : undefined}>
+          {addError}
+        </p>
+      </BottomSheet>
     </PageContainer>
   );
 }

@@ -1,27 +1,33 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
+import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
 import { useAuthStore } from './stores/authStore';
 import { useNavStore } from './stores/navStore';
 import { useOrderStore } from './stores/orderStore';
 import { useMenuStore } from './stores/menuStore';
 import { useStoreStore } from './stores/storeStore';
 import SplashScreen from './features/auth/SplashScreen';
-import LoginPage from './features/auth/LoginPage';
-import DashboardPage from './features/dashboard/DashboardPage';
-import OrdersPage from './features/orders/OrdersPage';
-import NewOrderPage from './features/orders/NewOrderPage';
-import OrderDetailPage from './features/orders/OrderDetailPage';
-import MenuPage from './features/menu/MenuPage';
-import CalculatorPage from './features/calculator/CalculatorPage';
-import ReportsPage from './features/reports/ReportsPage';
-import SettingsPage from './features/settings/SettingsPage';
 import AppLayout from './layout/AppLayout';
 import ToastContainer from './components/ToastContainer';
+import ScreenSkeleton from './components/ui/Skeleton';
+import ScreenErrorBoundary from './components/ui/ScreenErrorBoundary';
 import { SPLASH_DURATION_MS } from './constants';
 import type { NavPage } from './types';
 import { isBlockingConfigError } from './lib/supabase';
 import Logo from './components/Logo';
+import { AlertTriangleIcon } from './utils/icons';
 
-const pageMap: Record<NavPage, React.ComponentType> = {
+// Every screen is its own chunk: the cashier's phone downloads only what it opens.
+const LoginPage = lazy(() => import('./features/auth/LoginPage'));
+const DashboardPage = lazy(() => import('./features/dashboard/DashboardPage'));
+const OrdersPage = lazy(() => import('./features/orders/OrdersPage'));
+const NewOrderPage = lazy(() => import('./features/orders/NewOrderPage'));
+const OrderDetailPage = lazy(() => import('./features/orders/OrderDetailPage'));
+const MenuPage = lazy(() => import('./features/menu/MenuPage'));
+const CalculatorPage = lazy(() => import('./features/calculator/CalculatorPage'));
+const ReportsPage = lazy(() => import('./features/reports/ReportsPage'));
+const SettingsPage = lazy(() => import('./features/settings/SettingsPage'));
+
+const pageMap: Record<NavPage, LazyExoticComponent<ComponentType>> = {
   dashboard: DashboardPage,
   orders: OrdersPage,
   menu: MenuPage,
@@ -60,24 +66,27 @@ export default function App() {
 
   if (isBlockingConfigError) {
     return (
-      <div className="w-full min-h-screen flex items-center justify-center p-4 bg-gray-50 dark:bg-gray-900">
-        <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-2xl p-6 sm:p-8 shadow-xl border border-danger-200 dark:border-danger-900/40 flex flex-col items-center gap-4 text-center">
+      <div className="full-notice">
+        <div className="full-notice__card" role="alert">
           <Logo size="md" />
-          <div className="w-12 h-12 rounded-full bg-danger-100 dark:bg-danger-900/30 text-danger-600 dark:text-danger-400 flex items-center justify-center text-xl font-bold">
-            ⚠️
-          </div>
-          <h3 className="font-bold text-lg text-gray-900 dark:text-white">
+          <p className="alert__title">
+            <AlertTriangleIcon size={20} aria-hidden="true" />
             Konfigurasi Supabase Diperlukan
-          </h3>
-          <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
-            Variabel lingkungan <code className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-danger-600 dark:text-danger-400 font-mono">VITE_SUPABASE_URL</code> dan <code className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-danger-600 dark:text-danger-400 font-mono">VITE_SUPABASE_ANON_KEY</code> belum diatur pada file <code className="font-mono">.env</code>.
           </p>
-          <div className="w-full bg-gray-50 dark:bg-gray-750 p-3 rounded-xl border border-gray-200 dark:border-gray-700 text-left text-xs text-gray-500 dark:text-gray-400">
-            <p className="font-semibold text-gray-700 dark:text-gray-300 mb-1">Panduan Pengembang:</p>
-            <ol className="list-decimal list-inside space-y-1">
-              <li>Salin <code className="font-mono">.env.example</code> ke <code className="font-mono">.env</code></li>
+          <p className="text-ink-2">
+            Variabel lingkungan <code>VITE_SUPABASE_URL</code> dan{' '}
+            <code>VITE_SUPABASE_ANON_KEY</code> belum diatur pada file <code>.env</code>.
+          </p>
+          <div className="flex flex-col gap-2">
+            <p className="font-medium">Panduan Pengembang:</p>
+            <ol className="list-decimal">
+              <li>
+                Salin <code>.env.example</code> ke <code>.env</code>
+              </li>
               <li>Isi URL dan anon key dari Supabase</li>
-              <li>Atau aktifkan mode demo: <code className="font-mono">VITE_USE_MOCK=true</code> di development</li>
+              <li>
+                Atau aktifkan mode demo: <code>VITE_USE_MOCK=true</code> di development
+              </li>
             </ol>
           </div>
         </div>
@@ -85,31 +94,34 @@ export default function App() {
     );
   }
 
-  let content: React.ReactNode;
+  // screenKey resets the error boundary when the cashier moves to another screen.
+  const inLayout = (variant: 'tabs' | 'task', screenKey: string, page: ReactNode) => (
+    <AppLayout variant={variant}>
+      <ScreenErrorBoundary key={screenKey}>
+        <Suspense fallback={<ScreenSkeleton />}>{page}</Suspense>
+      </ScreenErrorBoundary>
+    </AppLayout>
+  );
+
+  let content: ReactNode;
 
   if (showingSplash) {
     content = <SplashScreen />;
   } else if (!isAuthenticated) {
-    content = <LoginPage />;
+    content = (
+      <ScreenErrorBoundary fullScreen>
+        <Suspense fallback={<ScreenSkeleton rows={2} />}>
+          <LoginPage />
+        </Suspense>
+      </ScreenErrorBoundary>
+    );
   } else if (currentPage === 'orders' && isNewOrderOpen) {
-    content = (
-      <AppLayout>
-        <NewOrderPage />
-      </AppLayout>
-    );
+    content = inLayout('task', 'new-order', <NewOrderPage />);
   } else if (currentPage === 'orders' && orderDetailId) {
-    content = (
-      <AppLayout>
-        <OrderDetailPage />
-      </AppLayout>
-    );
+    content = inLayout('task', `order-${orderDetailId}`, <OrderDetailPage />);
   } else {
     const Page = pageMap[currentPage] ?? DashboardPage;
-    content = (
-      <AppLayout>
-        <Page />
-      </AppLayout>
-    );
+    content = inLayout('tabs', currentPage, <Page />);
   }
 
   return (

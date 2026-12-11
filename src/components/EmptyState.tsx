@@ -1,17 +1,20 @@
+import type { ReactNode } from 'react';
+
 interface EmptyStateProps {
-  icon?: string;
+  icon?: ReactNode;
   title: string;
   description?: string;
+  action?: ReactNode;
 }
 
-export default function EmptyState({ icon = '📋', title, description }: EmptyStateProps) {
+/** What is empty, why, and the one action that fills it. */
+export default function EmptyState({ icon, title, description, action }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center py-8 gap-2">
-      <span className="text-5xl leading-none">{icon}</span>
-      <span className="font-semibold text-sm text-gray-400">{title}</span>
-      {description && (
-        <span className="text-xs text-gray-500 text-center max-w-[260px]">{description}</span>
-      )}
+    <div className="empty">
+      {icon ? <span className="empty__icon" aria-hidden="true">{icon}</span> : null}
+      <p className="empty__title">{title}</p>
+      {description ? <p className="empty__text">{description}</p> : null}
+      {action}
     </div>
   );
 }
