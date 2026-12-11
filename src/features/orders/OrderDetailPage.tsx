@@ -97,6 +97,8 @@ interface CorrectionAddon {
 }
 
 interface CorrectionItem {
+  /** Stable row key: the original OrderItem id, or a fresh id for a line added here. */
+  lineId: string;
   menuId: string;
   quantity: number;
   /** addon id to its line entry; existing add-ons keep the price they were sold at */
@@ -161,17 +163,32 @@ export default function OrderDetailPage() {
     [auditLogs, orderId],
   );
 
+  // Prices the order was sold at. The correct_order RPC keeps these for any menu
+  // or add-on already on the order and charges the master price only for new ones;
+  // the sheet and the local state mirror that rule so they show what the server saves.
+  const soldPrices = useMemo(() => {
+    const menu = new Map<string, number>();
+    const addon = new Map<string, number>();
+    for (const item of order?.items ?? []) {
+      menu.set(item.menuId, item.unitPrice);
+      for (const a of item.addons) addon.set(a.id, a.price);
+    }
+    return { menu, addon };
+  }, [order]);
+
+  const unitPriceFor = (product: MenuProduct) => soldPrices.menu.get(product.id) ?? product.price;
+
   const correctionTotals = useMemo(() => {
     let subtotal = 0;
     let extras = 0;
     for (const item of correctionItems) {
       const product = findProduct(products, item.menuId);
       if (!product) continue;
-      subtotal += product.price * item.quantity;
+      subtotal += (soldPrices.menu.get(product.id) ?? product.price) * item.quantity;
       extras += addonsTotal(item);
     }
     return { subtotal, addonsTotal: extras, total: subtotal + extras };
-  }, [correctionItems, products]);
+  }, [correctionItems, products, soldPrices]);
 
   if (!order) {
     return (
@@ -306,6 +323,7 @@ export default function OrderDetailPage() {
   const openCorrection = () => {
     setCorrectionItems(
       order.items.map((i) => ({
+        lineId: i.id || generateId(),
         menuId: i.menuId,
         quantity: i.quantity,
         addons: Object.fromEntries(
@@ -336,15 +354,16 @@ export default function OrderDetailPage() {
         const addons = Object.entries(item.addons)
           .filter(([, a]) => a.quantity > 0)
           .map(([id, a]) => ({ id, name: a.name, price: a.price, quantity: a.quantity }));
+        const unitPrice = unitPriceFor(product);
         return {
           id: generateId(),
           menuId: product.id,
           menuName: product.name,
           quantity: item.quantity,
-          unitPrice: product.price,
+          unitPrice,
           addons,
           note: item.note.trim() || undefined,
-          subtotal: product.price * item.quantity + addonsTotal(item),
+          subtotal: unitPrice * item.quantity + addonsTotal(item),
         };
       })
       .filter((i): i is NonNullable<typeof i> => Boolean(i));
@@ -400,7 +419,7 @@ export default function OrderDetailPage() {
     }
     for (const id of product?.addonIds ?? []) {
       const a = masterAddons.find((m) => m.id === id && m.active);
-      if (a && !seen.has(a.id)) out.push({ id: a.id, name: a.name, price: a.price });
+      if (a && !seen.has(a.id)) out.push({ id: a.id, name: a.name, price: soldPrices.addon.get(a.id) ?? a.price });
     }
     return out;
   };
@@ -882,12 +901,12 @@ export default function OrderDetailPage() {
               {correctionItems.map((item, index) => {
                 const product = findProduct(products, item.menuId);
                 if (!product) return null;
-                const subtotal = item.quantity * product.price + addonsTotal(item);
+                const subtotal = item.quantity * unitPriceFor(product) + addonsTotal(item);
                 const options = correctionAddonOptions(item);
                 const extras = Object.entries(item.addons).filter(([, a]) => a.quantity > 0);
                 const extrasCount = extras.reduce((s, [, a]) => s + a.quantity, 0);
                 return (
-                  <li key={item.menuId} className="line">
+                  <li key={item.lineId} className="line">
                     <div className="line__head">
                       <span className="line__name">{product.name}</span>
                       <span className="line__total">{formatCurrency(subtotal)}</span>
@@ -964,7 +983,7 @@ export default function OrderDetailPage() {
                 } else {
                   setCorrectionItems((prev) => [
                     ...prev,
-                    { menuId: pId, quantity: 1, addons: {}, note: "" },
+                    { lineId: generateId(), menuId: pId, quantity: 1, addons: {}, note: "" },
                   ]);
                 }
                 e.target.value = "";

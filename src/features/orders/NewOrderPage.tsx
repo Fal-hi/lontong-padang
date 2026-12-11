@@ -53,7 +53,11 @@ const schema = z.object({
   source: z.enum(["grab", "gofood", "shopeefood", "manual"]),
   externalOrderNumber: z.string(),
   customerName: z.string(),
-  orderDate: z.string().min(1, "Waktu pesanan wajib diisi"),
+  orderDate: z
+    .string()
+    .min(1, "Waktu pesanan wajib diisi")
+    // Empty is reported by min(1); this catches a value the date input cannot parse.
+    .refine((v) => v === "" || !Number.isNaN(new Date(v).getTime()), "Waktu pesanan tidak valid"),
   paymentStatus: z.enum(["dibayar", "belum_dibayar"]),
   items: z.array(itemSchema).min(1, "Tambahkan minimal 1 item"),
   notes: z.string(),
@@ -104,6 +108,10 @@ export default function NewOrderPage() {
   const [submitError, setSubmitError] = useState("");
   const [announce, setAnnounce] = useState("");
   const clientRequestIdRef = useRef<string>(generateUUID());
+  // The order as it was on the last failed save. A retry of the same order keeps
+  // the idempotency key (the server dedupes on it); a changed order gets a new one,
+  // so the server never answers an edited order with the earlier one.
+  const failedAttemptRef = useRef<string | null>(null);
   const uid = useId();
 
   const ORDER_MENU_CATEGORIES = MENU_CATEGORIES.filter((c) => c !== "Semua");
@@ -243,6 +251,7 @@ export default function NewOrderPage() {
   const handleCancel = () => {
     form.reset();
     clientRequestIdRef.current = generateUUID();
+    failedAttemptRef.current = null;
     closeNewOrder();
   };
 
@@ -268,6 +277,17 @@ export default function NewOrderPage() {
     if (items.length === 0) {
       reportEmptyCart();
       return;
+    }
+
+    const validation = form.validate();
+    if (validation.hasErrors) {
+      if (validation.errors.orderDate) document.getElementById(`${uid}-time`)?.focus();
+      return;
+    }
+
+    const attempt = JSON.stringify(form.values);
+    if (failedAttemptRef.current !== null && failedAttemptRef.current !== attempt) {
+      clientRequestIdRef.current = generateUUID();
     }
 
     setIsSubmitting(true);
@@ -306,12 +326,14 @@ export default function NewOrderPage() {
       if (res.error) {
         setSubmitError(res.error);
         notify.danger(res.error, "Gagal Menyimpan Pesanan");
-        // Catatan: clientRequestIdRef.current sengaja tidak diubah agar retry memakai kunci yang sama
+        // Catatan: kunci tetap sama agar retry pesanan yang sama tidak tercatat dua kali
+        failedAttemptRef.current = attempt;
         return;
       }
 
       // Server mengonfirmasi sukses: ganti dengan UUID baru untuk draf berikutnya
       clientRequestIdRef.current = generateUUID();
+      failedAttemptRef.current = null;
 
       sound.order();
 
@@ -328,6 +350,7 @@ export default function NewOrderPage() {
           : "Terjadi kesalahan saat menyimpan pesanan.";
       setSubmitError(message);
       notify.danger(message, "Gagal Menyimpan Pesanan");
+      failedAttemptRef.current = attempt;
     } finally {
       setIsSubmitting(false);
     }
@@ -598,7 +621,7 @@ export default function NewOrderPage() {
             </p>
             <p>{submitError}</p>
             <p className="text-ink-2">
-              Pesanan belum tercatat. Tekan Coba lagi; pesanan yang sama tidak akan tercatat dua kali.
+              Tekan Coba lagi tanpa mengubah pesanan; pesanan yang sama tidak akan tercatat dua kali. Jika pesanan diubah, periksa dulu Daftar Pesanan.
             </p>
           </div>
         )}
