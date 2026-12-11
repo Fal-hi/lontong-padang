@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNotificationStore, type NotificationItem } from '../stores/notificationStore';
 import {
   CheckCircleIcon,
@@ -43,15 +45,40 @@ function ToastCard({
   );
 }
 
+const topmostOpenDialog = () => {
+  const open = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
+  return open.length ? open[open.length - 1] : null;
+};
+
+/**
+ * A modal sheet (showModal) makes everything outside it inert, toasts included,
+ * and a popover outside it stays inert too. So while a sheet is open the toast
+ * region moves inside that dialog, where it can be read, tapped and announced.
+ */
+function useToastHost() {
+  const [host, setHost] = useState<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    const sync = () => setHost(topmostOpenDialog());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    return () => observer.disconnect();
+  }, []);
+  return host;
+}
+
 export default function ToastContainer() {
   const notifications = useNotificationStore((s) => s.notifications);
   const dismissNotification = useNotificationStore((s) => s.dismissNotification);
+  const host = useToastHost();
 
-  return (
+  const region = (
     <aside aria-label="Pemberitahuan" aria-live="polite" className="toasts">
       {notifications.map((item) => (
         <ToastCard key={item.id} item={item} onDismiss={dismissNotification} />
       ))}
     </aside>
   );
+
+  return host ? createPortal(region, host) : region;
 }

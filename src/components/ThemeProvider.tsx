@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { MantineProvider, createTheme, colorsTuple } from '@mantine/core';
 import type { CSSVariablesResolver } from '@mantine/core';
 import { useThemeStore } from '../stores/themeStore';
@@ -119,8 +120,16 @@ const resolver: CSSVariablesResolver = () => ({
   },
 });
 
+// The browser bar takes the page's paper colour: --color-paper in tokens.css,
+// light and dark, as hex because theme-color does not read CSS variables.
+const THEME_COLOR = { light: '#faf7ef', dark: '#090f0d' } as const;
+
 export default function ThemeProvider({ children }: { children: React.ReactNode }) {
   const colorScheme = useThemeStore((s) => s.colorScheme);
+
+  useEffect(() => {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[colorScheme]);
+  }, [colorScheme]);
 
   return (
     <MantineProvider theme={theme} forceColorScheme={colorScheme} cssVariablesResolver={resolver}>

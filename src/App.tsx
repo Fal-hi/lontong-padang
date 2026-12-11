@@ -9,6 +9,7 @@ import SplashScreen from './features/auth/SplashScreen';
 import AppLayout from './layout/AppLayout';
 import ToastContainer from './components/ToastContainer';
 import ScreenSkeleton from './components/ui/Skeleton';
+import ScreenErrorBoundary from './components/ui/ScreenErrorBoundary';
 import { SPLASH_DURATION_MS } from './constants';
 import type { NavPage } from './types';
 import { isBlockingConfigError } from './lib/supabase';
@@ -93,9 +94,12 @@ export default function App() {
     );
   }
 
-  const inLayout = (variant: 'tabs' | 'task', page: ReactNode) => (
+  // screenKey resets the error boundary when the cashier moves to another screen.
+  const inLayout = (variant: 'tabs' | 'task', screenKey: string, page: ReactNode) => (
     <AppLayout variant={variant}>
-      <Suspense fallback={<ScreenSkeleton />}>{page}</Suspense>
+      <ScreenErrorBoundary key={screenKey}>
+        <Suspense fallback={<ScreenSkeleton />}>{page}</Suspense>
+      </ScreenErrorBoundary>
     </AppLayout>
   );
 
@@ -105,17 +109,19 @@ export default function App() {
     content = <SplashScreen />;
   } else if (!isAuthenticated) {
     content = (
-      <Suspense fallback={<ScreenSkeleton rows={2} />}>
-        <LoginPage />
-      </Suspense>
+      <ScreenErrorBoundary fullScreen>
+        <Suspense fallback={<ScreenSkeleton rows={2} />}>
+          <LoginPage />
+        </Suspense>
+      </ScreenErrorBoundary>
     );
   } else if (currentPage === 'orders' && isNewOrderOpen) {
-    content = inLayout('task', <NewOrderPage />);
+    content = inLayout('task', 'new-order', <NewOrderPage />);
   } else if (currentPage === 'orders' && orderDetailId) {
-    content = inLayout('task', <OrderDetailPage />);
+    content = inLayout('task', `order-${orderDetailId}`, <OrderDetailPage />);
   } else {
     const Page = pageMap[currentPage] ?? DashboardPage;
-    content = inLayout('tabs', <Page />);
+    content = inLayout('tabs', currentPage, <Page />);
   }
 
   return (

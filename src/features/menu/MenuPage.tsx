@@ -29,6 +29,8 @@ export default function MenuPage() {
   const [addCategory, setAddCategory] = useState('Lontong');
   const [addPrice, setAddPrice] = useState('');
   const [addError, setAddError] = useState('');
+  // Which field the error belongs to, so only that field is marked and focused.
+  const [addErrorField, setAddErrorField] = useState<'name' | 'price' | null>(null);
   const uid = useId();
 
   const filtered = products.filter((p) => {
@@ -43,11 +45,15 @@ export default function MenuPage() {
     const price = Number(addPrice.replace(/[^0-9]/g, ''));
     if (!addName.trim()) {
       setAddError('Nama menu wajib diisi');
+      setAddErrorField('name');
+      document.getElementById(`${uid}-name`)?.focus();
       notify.warning('Nama menu wajib diisi', 'Data Tidak Lengkap');
       return;
     }
     if (!price || price <= 0) {
       setAddError('Harga harus lebih dari 0');
+      setAddErrorField('price');
+      document.getElementById(`${uid}-price`)?.focus();
       notify.warning('Harga harus lebih dari 0', 'Data Tidak Lengkap');
       return;
     }
@@ -63,6 +69,7 @@ export default function MenuPage() {
     setAddName('');
     setAddPrice('');
     setAddError('');
+    setAddErrorField(null);
   };
 
   return (
@@ -160,6 +167,7 @@ export default function MenuPage() {
           aria-haspopup="dialog"
           onClick={() => {
             setAddError('');
+            setAddErrorField(null);
             setAddOpen(true);
           }}
         >
@@ -191,6 +199,8 @@ export default function MenuPage() {
             onChange={(e) => setAddName(e.target.value)}
             placeholder="Contoh: Lontong Sayur Gulai Cubadak"
             autoComplete="off"
+            aria-invalid={addErrorField === 'name'}
+            aria-describedby={addErrorField === 'name' ? `${uid}-err` : undefined}
           />
         </div>
         <div className="field">
@@ -224,8 +234,8 @@ export default function MenuPage() {
             onChange={(e) => setAddPrice(e.target.value.replace(/[^0-9]/g, ''))}
             placeholder="10000"
             autoComplete="off"
-            aria-invalid={Boolean(addError)}
-            aria-describedby={`${uid}-err`}
+            aria-invalid={addErrorField === 'price'}
+            aria-describedby={addErrorField === 'price' ? `${uid}-err` : undefined}
           />
         </div>
         <p id={`${uid}-err`} className="field__error" role={addError ? 'alert' : undefined}>

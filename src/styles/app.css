@@ -168,6 +168,8 @@ input[type="search"].input::-webkit-search-cancel-button { display: none; }
 .alert { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border-radius: var(--radius-input); background: var(--color-error-soft); color: var(--color-ink); box-shadow: inset 0 0 0 var(--rule-hair) var(--color-error); font-size: var(--text-sm); line-height: 1.45; }
 .alert__title { display: flex; align-items: center; gap: var(--space-xs); color: var(--color-error); font-weight: 500; }
 .alert .btn { align-self: flex-start; }
+/* a technical line (an error message, a URL) that may have no spaces to break at */
+.alert__detail { font-family: var(--font-outlier); font-size: var(--text-sm); overflow-wrap: anywhere; }
 
 .connection { display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-md); background: var(--color-ink); color: var(--color-paper); font-size: var(--text-sm); line-height: 1.4; }
 .connection > svg { flex-shrink: 0; }

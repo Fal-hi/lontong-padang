@@ -64,7 +64,8 @@ export default function OrdersPage() {
   const [cancelling, setCancelling] = useState(false);
   const [actionOrder, setActionOrder] = useState<Order | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [advancingId, setAdvancingId] = useState<string | null>(null);
+  // Orders whose status request is in flight; one card finishing must not re-enable another.
+  const [advancingIds, setAdvancingIds] = useState<ReadonlySet<string>>(() => new Set());
   const reasonId = useId();
 
   const handleConfirmCancel = async () => {
@@ -97,9 +98,14 @@ export default function OrdersPage() {
   };
 
   const handleAdvance = async (order: Order, next: OrderStatus) => {
-    setAdvancingId(order.id);
+    if (advancingIds.has(order.id)) return;
+    setAdvancingIds((ids) => new Set(ids).add(order.id));
     const res = await changeStatus(order.id, next);
-    setAdvancingId(null);
+    setAdvancingIds((ids) => {
+      const rest = new Set(ids);
+      rest.delete(order.id);
+      return rest;
+    });
     if (!res.ok) {
       notify.error(res.error ?? 'Gagal mengubah status pesanan', 'Gagal');
       return;
@@ -312,7 +318,7 @@ export default function OrdersPage() {
                 onCancel={(ord) => setActionOrder(ord)}
                 isStaff={isStaff}
                 onAdvance={handleAdvance}
-                advancing={advancingId === order.id}
+                advancing={advancingIds.has(order.id)}
               />
             </li>
           ))}

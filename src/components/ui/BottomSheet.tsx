@@ -29,6 +29,11 @@ export default function BottomSheet({
 }: BottomSheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // The latest props, for the native close handler below.
+  const latest = useRef({ open, busy, onClose });
+  useEffect(() => {
+    latest.current = { open, busy, onClose };
+  });
 
   useEffect(() => {
     const dialog = ref.current;
@@ -48,6 +53,24 @@ export default function BottomSheet({
     if (!busy) onClose();
   };
 
+  // The browser can close the dialog without asking: Chrome ignores
+  // preventDefault on a second Escape or Android back gesture in a row.
+  // Keep React state and the dialog in step when that happens.
+  const handleNativeClose = () => {
+    const dialog = ref.current;
+    // Unmounted, or already reopened (StrictMode remounts close then reopen it).
+    if (!dialog || dialog.open) return;
+    const { open: isOpen, busy: isBusy, onClose: close } = latest.current;
+    // Closed because state said so: nothing to sync.
+    if (!isOpen) return;
+    // A request is in flight: the sheet stays.
+    if (isBusy) {
+      dialog.showModal();
+      return;
+    }
+    close();
+  };
+
   return (
     <dialog
       ref={ref}
@@ -59,6 +82,7 @@ export default function BottomSheet({
         e.preventDefault();
         requestClose();
       }}
+      onClose={handleNativeClose}
       onClick={(e) => {
         if (e.target === e.currentTarget) requestClose();
       }}
