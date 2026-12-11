@@ -1,4 +1,4 @@
-/* Self-hosted latin subsets (OFL). font-display: optional plus a preload in index.html:
+/* Self-hosted latin subsets (SIL OFL 1.1; licence and copyright per family in public/fonts/OFL-*.txt). font-display: optional plus a preload in index.html:
    the face is used when it is ready on first paint and never swapped in later, so nothing shifts. */
 @font-face {
   font-family: "Instrument Sans";
