@@ -1,5 +1,4 @@
-import { useMemo, useState } from "react";
-import { Modal, Textarea } from "@mantine/core";
+import { useId, useMemo, useState } from "react";
 import type {
   AuditLog,
   MenuProduct,
@@ -12,64 +11,62 @@ import { useOrderStore } from "../../stores/orderStore";
 import { useNavStore } from "../../stores/navStore";
 import { useMenuStore } from "../../stores/menuStore";
 import { useAuthStore } from "../../stores/authStore";
-import { formatCurrency, formatDateTime, generateId } from "../../utils";
+import {
+  formatCurrency,
+  formatDateTime,
+  formatTime,
+  generateId,
+  getOrderStatusLabel,
+  getPaymentStatusLabel,
+} from "../../utils";
+import { ORDER_SOURCES } from "../../constants";
 import { notify } from "../../stores/notificationStore";
 import { sound } from "../../utils/sound";
 import PlatformBadge from "../../components/PlatformBadge";
 import StatusBadge from "../../components/StatusBadge";
-import PaymentBadge from "../../components/PaymentBadge";
+import { canCancelFromList } from "../../components/orderActions";
+import TaskBar from "../../components/ui/TaskBar";
+import BottomSheet from "../../components/ui/BottomSheet";
+import Stepper from "../../components/ui/Stepper";
+import AddonSheet, { type AddonOption } from "./AddonSheet";
 import {
-  ArrowLeftIcon,
+  AlertCircleIcon,
   CheckCircleIcon,
+  CheckIcon,
   ClockIcon,
   CreditCardIcon,
   HistoryIcon,
   LockIcon,
+  NotFoundIcon,
   PencilIcon,
   PlusIcon,
-  MinusIcon,
   RotateCcwIcon,
+  SpinnerIcon,
+  StatusCookingIcon,
   TrashIcon,
+  WalletIcon,
   XCircleIcon,
 } from "../../utils/icons";
 
+type Tone = "accent" | "plain";
+
 const ACTION_META: Record<
   AuditLog["actionType"],
-  { icon: string; label: string; color: string }
+  { icon: string; label: string; tone: Tone }
 > = {
-  ORDER_CREATED: { icon: "plus", label: "Pesanan dibuat", color: "#059669" },
-  ORDER_STATUS_CHANGED: {
-    icon: "clock",
-    label: "Status berubah",
-    color: "#2563eb",
-  },
-  ORDER_COMPLETED: {
-    icon: "check",
-    label: "Pesanan diselesaikan",
-    color: "#059669",
-  },
-  ORDER_CANCELLED: { icon: "x", label: "Pesanan dibatalkan", color: "#dc2626" },
-  ORDER_CORRECTED: {
-    icon: "pencil",
-    label: "Pesanan dikoreksi",
-    color: "#ea580c",
-  },
-  PAYMENT_UPDATED: {
-    icon: "card",
-    label: "Pembayaran diubah",
-    color: "#7c3aed",
-  },
-  DAY_CLOSED: { icon: "lock", label: "Hari ditutup", color: "#374151" },
-  DAY_REOPENED: {
-    icon: "rotate",
-    label: "Hari dibuka kembali",
-    color: "#0284c7",
-  },
+  ORDER_CREATED: { icon: "plus", label: "Pesanan dibuat", tone: "accent" },
+  ORDER_STATUS_CHANGED: { icon: "clock", label: "Status berubah", tone: "plain" },
+  ORDER_COMPLETED: { icon: "check", label: "Pesanan diselesaikan", tone: "accent" },
+  ORDER_CANCELLED: { icon: "x", label: "Pesanan dibatalkan", tone: "plain" },
+  ORDER_CORRECTED: { icon: "pencil", label: "Pesanan dikoreksi", tone: "plain" },
+  PAYMENT_UPDATED: { icon: "card", label: "Pembayaran diubah", tone: "accent" },
+  DAY_CLOSED: { icon: "lock", label: "Hari ditutup", tone: "plain" },
+  DAY_REOPENED: { icon: "rotate", label: "Hari dibuka kembali", tone: "plain" },
 };
 
 const ACTION_ICON: Record<
   string,
-  React.ComponentType<{ size?: number; color?: string }>
+  React.ComponentType<{ size?: number; "aria-hidden"?: boolean | "true" }>
 > = {
   plus: PlusIcon,
   clock: ClockIcon,
@@ -81,15 +78,38 @@ const ACTION_ICON: Record<
   rotate: RotateCcwIcon,
 };
 
+/** Audit values are stored raw ("belum_dibayar"); show them as the app words them. */
+function valueLabel(v: unknown): string {
+  const s = String(v);
+  if (s === "baru" || s === "diproses" || s === "selesai" || s === "dibatalkan") {
+    return getOrderStatusLabel(s as OrderStatus);
+  }
+  if (s === "dibayar" || s === "belum_dibayar") {
+    return getPaymentStatusLabel(s as PaymentStatus);
+  }
+  return s;
+}
+
+interface CorrectionAddon {
+  name: string;
+  price: number;
+  quantity: number;
+}
+
 interface CorrectionItem {
   menuId: string;
   quantity: number;
-  addonIds: string[];
+  /** addon id to its line entry; existing add-ons keep the price they were sold at */
+  addons: Record<string, CorrectionAddon>;
   note: string;
 }
 
 function findProduct(products: MenuProduct[], id: string) {
   return products.find((p) => p.id === id);
+}
+
+function addonsTotal(item: CorrectionItem) {
+  return Object.values(item.addons).reduce((s, a) => s + a.price * a.quantity, 0);
 }
 
 export default function OrderDetailPage() {
@@ -102,7 +122,9 @@ export default function OrderDetailPage() {
   const togglePayment = useOrderStore((s) => s.togglePayment);
   const correctOrder = useOrderStore((s) => s.correctOrder);
   const products = useMenuStore((s) => s.products);
+  const masterAddons = useMenuStore((s) => s.addons);
   const user = useAuthStore((s) => s.user);
+  const uid = useId();
 
   const [voidOpen, setVoidOpen] = useState(false);
   const [paymentReasonOpen, setPaymentReasonOpen] = useState(false);
@@ -110,6 +132,8 @@ export default function OrderDetailPage() {
   const [reasonError, setReasonError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [retry, setRetry] = useState<(() => void | Promise<void>) | null>(null);
 
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [correctionItems, setCorrectionItems] = useState<CorrectionItem[]>([]);
@@ -121,6 +145,7 @@ export default function OrderDetailPage() {
   const [correctionNotes, setCorrectionNotes] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [correctionError, setCorrectionError] = useState("");
+  const [correctionAddonLine, setCorrectionAddonLine] = useState<number | null>(null);
 
   const isOwner = user?.role === "owner" || user?.role === "super_admin";
   const isStaff = user?.role === "staff";
@@ -138,28 +163,28 @@ export default function OrderDetailPage() {
 
   const correctionTotals = useMemo(() => {
     let subtotal = 0;
+    let extras = 0;
     for (const item of correctionItems) {
       const product = findProduct(products, item.menuId);
       if (!product) continue;
       subtotal += product.price * item.quantity;
+      extras += addonsTotal(item);
     }
-    return { subtotal, addonsTotal: 0, total: subtotal };
+    return { subtotal, addonsTotal: extras, total: subtotal + extras };
   }, [correctionItems, products]);
 
   if (!order) {
     return (
-      <div className="w-full px-4">
-        <div className="flex flex-col items-center gap-3 py-16">
-          <span className="text-4xl">📄</span>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            Pesanan tidak ditemukan
-          </p>
-          <button
-            onClick={closeOrderDetail}
-            className="text-sm font-medium text-primary cursor-pointer bg-transparent border-0"
-          >
-            Kembali ke daftar pesanan
-          </button>
+      <div>
+        <TaskBar title="Detail pesanan" backLabel="Kembali" onBack={closeOrderDetail} />
+        <div className="screen">
+          <div className="empty">
+            <NotFoundIcon size={28} className="empty__icon" aria-hidden="true" />
+            <p className="empty__title">Pesanan tidak ditemukan</p>
+            <button type="button" className="btn btn--secondary whitespace-nowrap" onClick={closeOrderDetail}>
+              Kembali ke daftar pesanan
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -199,6 +224,8 @@ export default function OrderDetailPage() {
     }
     setSubmitting(true);
     setActionError("");
+    // The reason lives in the sheet, so a failed cancel is retried from there.
+    setRetry(null);
     const res = await changeStatus(order.id, "dibatalkan", reason);
     if (!res.ok) {
       setReasonError(res.error ?? "Gagal membatalkan");
@@ -265,12 +292,25 @@ export default function OrderDetailPage() {
     setSubmitting(false);
   };
 
+  /** Runs an inline action with a busy state, and remembers it so the error can offer a retry. */
+  const attempt = async (run: () => void | Promise<void>) => {
+    setRetry(() => run);
+    setPending(true);
+    try {
+      await run();
+    } finally {
+      setPending(false);
+    }
+  };
+
   const openCorrection = () => {
     setCorrectionItems(
       order.items.map((i) => ({
         menuId: i.menuId,
         quantity: i.quantity,
-        addonIds: [],
+        addons: Object.fromEntries(
+          i.addons.map((a) => [a.id, { name: a.name, price: a.price, quantity: a.quantity }]),
+        ),
         note: i.note ?? "",
       })),
     );
@@ -293,15 +333,18 @@ export default function OrderDetailPage() {
       .map((item) => {
         const product = findProduct(products, item.menuId);
         if (!product) return null;
+        const addons = Object.entries(item.addons)
+          .filter(([, a]) => a.quantity > 0)
+          .map(([id, a]) => ({ id, name: a.name, price: a.price, quantity: a.quantity }));
         return {
           id: generateId(),
           menuId: product.id,
           menuName: product.name,
           quantity: item.quantity,
           unitPrice: product.price,
-          addons: [],
+          addons,
           note: item.note.trim() || undefined,
-          subtotal: product.price * item.quantity,
+          subtotal: product.price * item.quantity + addonsTotal(item),
         };
       })
       .filter((i): i is NonNullable<typeof i> => Boolean(i));
@@ -339,635 +382,597 @@ export default function OrderDetailPage() {
     setCorrectionOpen(false);
   };
 
+  const updateCorrectionItem = (index: number, patch: Partial<CorrectionItem>) => {
+    setCorrectionItems((prev) => {
+      const next = [...prev];
+      next[index] = { ...next[index], ...patch };
+      return next;
+    });
+  };
+
+  const correctionAddonOptions = (item: CorrectionItem): AddonOption[] => {
+    const product = findProduct(products, item.menuId);
+    const seen = new Set<string>();
+    const out: AddonOption[] = [];
+    for (const [id, a] of Object.entries(item.addons)) {
+      seen.add(id);
+      out.push({ id, name: a.name, price: a.price });
+    }
+    for (const id of product?.addonIds ?? []) {
+      const a = masterAddons.find((m) => m.id === id && m.active);
+      if (a && !seen.has(a.id)) out.push({ id: a.id, name: a.name, price: a.price });
+    }
+    return out;
+  };
+
+  const primary =
+    order.status === "baru"
+      ? { label: "Mulai proses", run: () => handleStatusChange("diproses") }
+      : order.status === "diproses"
+        ? { label: "Tandai selesai", run: () => handleStatusChange("selesai") }
+        : order.status === "selesai" && order.paymentStatus === "belum_dibayar"
+          ? { label: "Tandai dibayar", run: handlePaymentToggle }
+          : null;
+
+  const canCancel = canCancelFromList(order, isStaff);
+  const canCorrect = isOwner && isFinal;
+  const canMarkUnpaid = order.status === "selesai" && order.paymentStatus === "dibayar";
+
+  const stamp =
+    order.status === "dibatalkan"
+      ? { cls: "stamp--void", label: "Dibatalkan" }
+      : order.paymentStatus === "dibayar"
+        ? { cls: "stamp--paid", label: "Dibayar" }
+        : { cls: "stamp--unpaid", label: "Belum dibayar" };
+
+  const correctionLine =
+    correctionAddonLine !== null ? correctionItems[correctionAddonLine] : undefined;
+
   return (
-    <div className="w-full pb-[calc(84px+env(safe-area-inset-bottom))]">
-      <div className="px-4 py-3 flex items-center justify-between border-b border-gray-200 dark:border-gray-700">
-        <button
-          onClick={closeOrderDetail}
-          className="flex items-center gap-1 cursor-pointer bg-transparent border-0 text-gray-600 dark:text-gray-300"
-        >
-          <ArrowLeftIcon size={18} />
-          <span className="text-sm font-medium">Kembali</span>
-        </button>
-        <h5 className="font-bold text-base dark:text-white">Detail Pesanan</h5>
-        <div className="w-16" />
-      </div>
+    <div>
+      <TaskBar title="Detail pesanan" backLabel="Kembali" onBack={closeOrderDetail} />
 
-      <div className="flex flex-col gap-3.5 px-4 pt-4">
+      <div className="screen">
         {isClosed && (
-          <div className="bg-gray-100 dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 rounded-lg px-4 py-2.5 text-xs flex items-start gap-2">
-            <LockIcon size={14} className="shrink-0 mt-0.5" />
+          <p className="notice">
+            <LockIcon size={18} aria-hidden="true" />
             <span>
-              Hari ini sudah ditutup ({order.dayKey}). Perubahan memerlukan
-              alasan dan akan tercatat di audit.
+              Hari ini sudah ditutup ({order.dayKey}). Perubahan memerlukan alasan dan akan
+              tercatat di audit.
             </span>
-          </div>
+          </p>
         )}
 
-        {/* Banner highlight jika pesanan sedang diproses dan belum selesai */}
         {order.status === "diproses" && (
-          <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-info-50 dark:bg-info-950/60 border-2 border-info-400 dark:border-info-600 text-info-950 dark:text-info-100 shadow-sm">
-            <span className="w-3 h-3 rounded-full bg-info-500 animate-ping shrink-0" />
-            <div className="flex-1">
-              <p className="font-bold text-sm text-info-900 dark:text-info-200">
-                ⚡ Pesanan Sedang Diproses di Dapur!
-              </p>
-              <p className="text-xs text-info-700 dark:text-info-300 mt-0.5">
-                Makanan sedang disiapkan. Segera selesaikan dan tekan tombol{" "}
-                <strong>Tandai Selesai</strong> di bawah jika pesanan sudah siap
-                disajikan.
-              </p>
-            </div>
-          </div>
+          <p className="status-line">
+            <StatusCookingIcon size={20} aria-hidden="true" />
+            <span>
+              <strong className="font-medium text-ink">Sedang diproses di dapur.</strong> Makanan
+              sedang disiapkan. Tekan Tandai selesai jika pesanan sudah siap disajikan.
+            </span>
+          </p>
+        )}
+        {order.status === "selesai" && order.paymentStatus === "belum_dibayar" && (
+          <p className="status-line">
+            <WalletIcon size={20} aria-hidden="true" />
+            <span>
+              <strong className="font-medium text-ink">Selesai, belum dibayar.</strong> Tagihan{" "}
+              {formatCurrency(order.total)} belum dibayar. Terima pembayaran lalu tekan Tandai
+              dibayar.
+            </span>
+          </p>
         )}
 
-        {/* Banner highlight jika pesanan sudah selesai tapi belum bayar */}
-        {order.status === "selesai" &&
-          order.paymentStatus === "belum_dibayar" && (
-            <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-warning-50 dark:bg-warning-950/60 border-2 border-warning-400 dark:border-warning-600 text-warning-950 dark:text-warning-100 shadow-sm">
-              <span className="w-3 h-3 rounded-full bg-warning-500 animate-ping shrink-0" />
-              <div className="flex-1">
-                <p className="font-bold text-sm text-warning-900 dark:text-warning-200">
-                  ⚠️ Pesanan Selesai — Belum Dibayar!
-                </p>
-                <p className="text-xs text-warning-800 dark:text-warning-300 mt-0.5">
-                  Makanan sudah disajikan. Tagihan sebesar{" "}
-                  <strong>{formatCurrency(order.total)}</strong> belum dibayar.
-                  Harap segera terima pembayaran dan tekan tombol{" "}
-                  <strong>Tandai Dibayar</strong> di bawah.
-                </p>
-              </div>
-            </div>
-          )}
-
-        {/* Header card */}
-        <section
-          className={`rounded-xl border p-3.5 shadow-xs ${
-            order.status === "selesai"
-              ? order.paymentStatus === "belum_dibayar"
-                ? "border-warning-400 dark:border-warning-600 bg-warning-50/40 dark:bg-warning-950/20 border-l-4 border-l-warning-500 ring-2 ring-warning-400/30 shadow-md shadow-warning-500/10"
-                : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 border-l-4 border-l-primary-500"
-              : order.status === "diproses"
-                ? "border-info-400 dark:border-info-600 bg-info-50/50 dark:bg-info-950/30 border-l-4 border-l-info-500 ring-2 ring-info-400/30 shadow-md shadow-info-500/10"
-                : order.status === "baru"
-                  ? "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 border-l-4 border-l-warning-500"
-                  : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 border-l-4 border-l-danger-500"
-          }`}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <span className="text-lg font-bold dark:text-white">
+        <article className="ticket" aria-labelledby={`${uid}-no`} data-status={order.status}>
+          <div className="ticket__part">
+            <div className="ticket__head">
+              <h2 id={`${uid}-no`} className="ticket__no">
                 {order.orderNumber}
-              </span>
-              <span className="text-xs text-gray-500 dark:text-gray-400">
-                Dicatat {formatDateTime(order.createdAt)}
-              </span>
-              {order.externalOrderNumber && (
-                <span className="text-xs text-gray-500 dark:text-gray-400">
-                  Ref eksternal: {order.externalOrderNumber}
-                </span>
+              </h2>
+              <StatusBadge status={order.status} />
+            </div>
+            <dl className="ticket__meta">
+              <dt>Dicatat</dt>
+              <dd className="num">{formatDateTime(order.createdAt)}</dd>
+              {order.completedAt && (
+                <>
+                  <dt>Selesai</dt>
+                  <dd className="num">{formatDateTime(order.completedAt)}</dd>
+                </>
               )}
-            </div>
-            <StatusBadge status={order.status} />
+              {order.externalOrderNumber && (
+                <>
+                  <dt>Ref eksternal</dt>
+                  <dd className="mono">{order.externalOrderNumber}</dd>
+                </>
+              )}
+              {order.customerName && (
+                <>
+                  <dt>Pelanggan</dt>
+                  <dd>{order.customerName}</dd>
+                </>
+              )}
+              <dt>Sumber</dt>
+              <dd>
+                <PlatformBadge source={order.source} />
+              </dd>
+            </dl>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 mt-3">
-            <PlatformBadge source={order.source} />
-            <PaymentBadge status={order.paymentStatus} />
-            {order.completedAt && (
-              <span className="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
-                <CheckCircleIcon size={13} color="#059669" />
-                Selesai {formatDateTime(order.completedAt)}
-              </span>
-            )}
-          </div>
-
-          <div
-            className={`grid gap-3 mt-4 border-t border-gray-100 dark:border-gray-700 pt-3 ${
-              order.addonsTotal > 0 ? "grid-cols-3" : "grid-cols-2"
-            }`}
-          >
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                Subtotal
-              </p>
-              <p className="font-semibold text-sm dark:text-gray-100">
-                {formatCurrency(order.subtotal)}
-              </p>
-            </div>
-            {order.addonsTotal > 0 && (
-              <div>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Add-on</p>
-                <p className="font-semibold text-sm dark:text-gray-100">
-                  {formatCurrency(order.addonsTotal)}
-                </p>
-              </div>
-            )}
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400">Total</p>
-              <p className="font-bold text-sm text-primary dark:text-primary-400">
-                {formatCurrency(order.total)}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Items */}
-        <section
-          className={`rounded-xl border p-3.5 shadow-xs ${
-            order.status === "diproses"
-              ? "border-info-300 dark:border-info-700 bg-white dark:bg-gray-800 ring-1 ring-info-400/20"
-              : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
-          }`}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <p className="font-semibold text-sm dark:text-gray-100">
-              Item ({itemCount})
-            </p>
-            {order.status === "diproses" && (
-              <span className="text-xs font-semibold text-info-700 dark:text-info-300 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-info-500 animate-pulse" />
-                Harap segera diselesaikan
-              </span>
-            )}
-          </div>
-          <div className="flex flex-col divide-y divide-gray-100 dark:divide-gray-700">
-            {order.items.map((item) => (
-              <div
-                key={item.id}
-                className={`py-2.5 flex flex-col gap-1 rounded-lg transition-colors ${
-                  order.status === "diproses"
-                    ? "px-2.5 bg-info-50/50 dark:bg-info-950/25 my-0.5 border border-info-200/60 dark:border-info-800/40"
-                    : ""
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold dark:text-gray-100">
-                      {item.quantity}× {item.menuName}
-                    </span>
-                  </div>
-                  <span className="text-sm font-semibold dark:text-gray-100">
-                    {formatCurrency(item.quantity * item.unitPrice)}
-                  </span>
-                </div>
-                {item.addons.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {item.addons.map((a) => (
-                      <span
-                        key={a.id}
-                        className="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300"
-                      >
-                        +{a.name} ({formatCurrency(a.price)})
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {item.note && (
-                  <span className="text-xs text-gray-500 dark:text-gray-400">
-                    Catatan: {item.note}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-          {order.customerName && (
-            <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700 text-sm text-gray-600 dark:text-gray-300">
-              Pelanggan:{" "}
-              <span className="font-medium">{order.customerName}</span>
-            </div>
-          )}
-          {order.notes && (
-            <div className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-              Catatan pesanan: {order.notes}
-            </div>
-          )}
-        </section>
-
-        {/* Actions */}
-        {actionError && (
-          <div className="bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800 text-danger-700 dark:text-danger-400 rounded-lg px-4 py-2.5 text-sm">
-            {actionError}
-          </div>
-        )}
-        {!isFinal && (
-          <section className="flex flex-col gap-2">
-            {order.status === "baru" && (
-              <button
-                onClick={() => handleStatusChange("diproses")}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-info to-info-700 text-white font-bold text-sm cursor-pointer hover:brightness-105 active:scale-98 transition-all border-0 shadow-sm shadow-info/25"
-              >
-                Mulai Proses
-              </button>
-            )}
-            {order.status === "diproses" && (
-              <button
-                onClick={() => handleStatusChange("selesai")}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-primary to-teal-600 text-white font-bold text-sm cursor-pointer hover:brightness-105 active:scale-98 transition-all border-0 shadow-sm shadow-primary/25 ring-2 ring-primary-500 ring-offset-2 shadow-md shadow-primary/40"
-              >
-                Tandai Selesai
-              </button>
-            )}
-            <button
-              onClick={() => setVoidOpen(true)}
-              className="w-full py-3 rounded-xl bg-danger-50 dark:bg-danger-950/40 text-danger dark:text-danger-400 font-semibold text-sm cursor-pointer hover:bg-danger-100 dark:hover:bg-danger-900/40 border border-danger-200 dark:border-danger-800/60 active:scale-98 transition-all"
-            >
-              Batalkan Pesanan
-            </button>
-          </section>
-        )}
-
-        {isFinal && (
-          <section className="flex flex-col gap-2">
-            {order.status !== "dibatalkan" && (
-              <button
-                onClick={handlePaymentToggle}
-                className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-bold text-sm cursor-pointer transition-all border active:scale-98 ${
-                  order.status === "selesai" &&
-                  order.paymentStatus === "belum_dibayar"
-                    ? "bg-gradient-to-r from-warning-500 via-amber-500 to-warning-600 hover:from-warning-600 hover:to-amber-700 text-white border-warning-600 shadow-md shadow-warning-500/30 ring-2 ring-warning-400 ring-offset-2 animate-pulse"
-                    : "bg-secondary-50 dark:bg-secondary-950/40 text-secondary-700 dark:text-secondary-300 font-semibold border border-secondary-200 dark:border-secondary-800/60 hover:bg-secondary-100 dark:hover:bg-secondary-900/40"
-                }`}
-              >
-                <CreditCardIcon
-                  size={18}
-                  className={
-                    order.status === "selesai" &&
-                    order.paymentStatus === "belum_dibayar"
-                      ? "animate-bounce"
-                      : ""
-                  }
-                />
-                {order.paymentStatus === "dibayar"
-                  ? "Tandai Belum Dibayar"
-                  : order.status === "selesai"
-                    ? "Tandai Sudah Dibayar (Wajib Bayar)"
-                    : "Tandai Dibayar"}
-              </button>
-            )}
-            {isOwner && (
-              <button
-                onClick={openCorrection}
-                className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-warning-50 dark:bg-warning-950/40 text-warning-700 dark:text-warning-300 font-semibold text-sm cursor-pointer hover:bg-warning-100 dark:hover:bg-warning-900/40 border border-warning-200 dark:border-warning-800/60 active:scale-98 transition-all"
-              >
-                <RotateCcwIcon size={16} />
-                Koreksi Pesanan
-              </button>
-            )}
-
-            {/* Tombol Batalkan Pesanan untuk Pesanan Selesai */}
-            {order.status === "selesai" &&
-              (isStaff ? (
-                <div className="flex flex-col gap-1 mt-1">
-                  <button
-                    type="button"
-                    disabled
-                    title="Hanya super admin yang dapat membatalkan pesanan selesai"
-                    className="w-full py-3 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 font-semibold text-sm cursor-not-allowed border border-gray-200 dark:border-gray-700 transition-all opacity-60"
-                  >
-                    Batalkan Pesanan
-                  </button>
-                  <span className="text-[11px] text-gray-500 dark:text-gray-400 text-center">
-                    Hanya super admin yang dapat membatalkan pesanan selesai
-                  </span>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setVoidOpen(true)}
-                  className="w-full py-3 rounded-xl bg-danger-50 dark:bg-danger-950/40 text-danger dark:text-danger-400 font-semibold text-sm cursor-pointer hover:bg-danger-100 dark:hover:bg-danger-900/40 border border-danger-200 dark:border-danger-800/60 active:scale-98 transition-all mt-1"
-                >
-                  Batalkan Pesanan
-                </button>
-              ))}
-          </section>
-        )}
-
-        {/* Audit log */}
-        <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3.5">
-          <div className="flex items-center gap-2 mb-3">
-            <HistoryIcon size={16} color="#6b7280" />
-            <p className="font-semibold text-sm dark:text-gray-100">
-              Riwayat Audit
-            </p>
-          </div>
-          <div className="flex flex-col gap-3">
-            {orderLogs.length === 0 && (
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                Belum ada aktivitas tercatat.
-              </p>
-            )}
-            {orderLogs.map((log) => {
-              const meta = ACTION_META[log.actionType];
-              const Icon = ACTION_ICON[meta.icon] ?? ClockIcon;
-              return (
-                <div key={log.id} className="flex gap-3 items-start">
-                  <div className="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center shrink-0">
-                    <Icon size={15} color={meta.color} />
-                  </div>
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-medium dark:text-gray-100">
-                        {meta.label}
-                      </span>
-                      <span className="text-[11px] text-gray-400">
-                        {formatDateTime(log.timestamp)}
-                      </span>
-                    </div>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">
-                      oleh {log.userName}
-                    </span>
-                    {log.reason && (
-                      <span className="text-xs text-gray-600 dark:text-gray-300">
-                        Alasan: {log.reason}
-                      </span>
-                    )}
-                    {log.actionType === "ORDER_STATUS_CHANGED" && (
-                      <span className="text-xs text-gray-600 dark:text-gray-300">
-                        {String(log.oldValue)} → {String(log.newValue)}
-                      </span>
-                    )}
-                    {log.actionType === "PAYMENT_UPDATED" && (
-                      <span className="text-xs text-gray-600 dark:text-gray-300">
-                        {String(log.oldValue)} → {String(log.newValue)}
-                      </span>
-                    )}
-                    {log.actionType === "ORDER_CORRECTED" &&
-                      typeof log.oldValue === "object" &&
-                      log.oldValue !== null &&
-                      "total" in log.oldValue &&
-                      typeof log.newValue === "object" &&
-                      log.newValue !== null &&
-                      "total" in log.newValue && (
-                        <span className="text-xs text-gray-600 dark:text-gray-300">
-                          Total:{" "}
-                          {formatCurrency(
-                            Number((log.oldValue as { total: number }).total),
-                          )}{" "}
-                          →{" "}
-                          {formatCurrency(
-                            Number((log.newValue as { total: number }).total),
-                          )}
+          <div className="ticket__part">
+            <h3 className="text-sm font-medium text-ink-2">Item ({itemCount})</h3>
+            <ul className="ticket__items">
+              {order.items.map((item) => (
+                <li key={item.id} className="ticket__item">
+                  <span className="ticket__qty">{item.quantity}×</span>
+                  <span className="font-medium">{item.menuName}</span>
+                  <span className="num">{formatCurrency(item.quantity * item.unitPrice)}</span>
+                  {(item.addons.length > 0 || item.note) && (
+                    <span className="ticket__sub">
+                      {item.addons.map((a) => (
+                        <span key={a.id} className="ticket__addon">
+                          <span>
+                            + {a.name} ×{a.quantity}
+                          </span>
+                          <span>{formatCurrency(a.price * a.quantity)}</span>
                         </span>
-                      )}
-                  </div>
-                </div>
-              );
-            })}
+                      ))}
+                      {item.note && <span>Catatan: {item.note}</span>}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {order.notes && (
+              <dl className="ticket__meta">
+                <dt>Catatan pesanan</dt>
+                <dd>{order.notes}</dd>
+              </dl>
+            )}
           </div>
+
+          <div className="ticket__part ticket__stub">
+            <dl className="totals">
+                <dt>Subtotal</dt>
+                <dd>{formatCurrency(order.subtotal)}</dd>
+                {order.addonsTotal > 0 && (
+                  <>
+                    <dt>Add-on</dt>
+                    <dd>{formatCurrency(order.addonsTotal)}</dd>
+                  </>
+                )}
+                <dt className="totals__grand">Total</dt>
+                <dd className="totals__grand">{formatCurrency(order.total)}</dd>
+            </dl>
+            <p className={`stamp ${stamp.cls}`} key={stamp.label}>
+              {order.paymentStatus === "dibayar" && order.status !== "dibatalkan" ? (
+                <CheckIcon size={16} aria-hidden="true" />
+              ) : null}
+              {stamp.label}
+            </p>
+          </div>
+        </article>
+
+        {actionError && (
+          <div className="alert" role="alert">
+            <p className="alert__title">
+              <AlertCircleIcon size={18} aria-hidden="true" />
+              Belum tersimpan
+            </p>
+            <p>{actionError}</p>
+            {retry && (
+              <button
+                type="button"
+                className="btn btn--secondary"
+                disabled={pending}
+                onClick={() => attempt(retry)}
+              >
+                Coba lagi
+              </button>
+            )}
+          </div>
+        )}
+
+        {(canCancel || canCorrect || canMarkUnpaid || (order.status === "selesai" && isStaff)) && (
+          <section className="more-actions" aria-labelledby={`${uid}-more`}>
+            <h2 id={`${uid}-more`} className="section-title">
+              Tindakan lain
+            </h2>
+            {canMarkUnpaid && (
+              <button
+                type="button"
+                className="btn btn--quiet btn--block"
+                onClick={() => attempt(handlePaymentToggle)}
+                disabled={pending}
+              >
+                <WalletIcon size={20} aria-hidden="true" />
+                Tandai belum dibayar
+              </button>
+            )}
+            {canCorrect && (
+              <button
+                type="button"
+                className="btn btn--quiet btn--block"
+                onClick={openCorrection}
+                aria-haspopup="dialog"
+              >
+                <PencilIcon size={20} aria-hidden="true" />
+                Koreksi pesanan
+              </button>
+            )}
+            {canCancel && (
+              <button
+                type="button"
+                className="btn btn--quiet-danger btn--block"
+                onClick={() => setVoidOpen(true)}
+                aria-haspopup="dialog"
+                data-testid="cancel-order"
+              >
+                <TrashIcon size={20} aria-hidden="true" />
+                Batalkan pesanan
+              </button>
+            )}
+            {order.status === "selesai" && isStaff && (
+              <p className="text-sm text-ink-2">
+                Hanya super admin yang dapat membatalkan pesanan selesai
+              </p>
+            )}
+          </section>
+        )}
+
+        <section className="flex flex-col gap-2" aria-labelledby={`${uid}-audit`}>
+          <h2 id={`${uid}-audit`} className="section-title flex items-center gap-2">
+            <HistoryIcon size={20} aria-hidden="true" />
+            Riwayat audit
+          </h2>
+          {orderLogs.length === 0 ? (
+            <p className="text-sm text-ink-2">Belum ada aktivitas tercatat.</p>
+          ) : (
+            <ol className="timeline">
+              {orderLogs.map((log) => {
+                const meta = ACTION_META[log.actionType];
+                const Icon = ACTION_ICON[meta.icon] ?? ClockIcon;
+                const totalChange =
+                  log.actionType === "ORDER_CORRECTED" &&
+                  typeof log.oldValue === "object" &&
+                  log.oldValue !== null &&
+                  "total" in log.oldValue &&
+                  typeof log.newValue === "object" &&
+                  log.newValue !== null &&
+                  "total" in log.newValue;
+                return (
+                  <li key={log.id} className="timeline__item">
+                    <span className="timeline__icon" data-tone={meta.tone}>
+                      <Icon size={18} aria-hidden="true" />
+                    </span>
+                    <div className="timeline__body">
+                      <p className="timeline__title">
+                        {meta.label}
+                        <time className="timeline__time" dateTime={log.timestamp}>
+                          {formatTime(log.timestamp)}
+                        </time>
+                      </p>
+                      <p>oleh {log.userName}</p>
+                      {log.reason && <p>Alasan: {log.reason}</p>}
+                      {(log.actionType === "ORDER_STATUS_CHANGED" ||
+                        log.actionType === "PAYMENT_UPDATED") && (
+                        <p>
+                          {valueLabel(log.oldValue)} ke {valueLabel(log.newValue)}
+                        </p>
+                      )}
+                      {totalChange && (
+                        <p className="num">
+                          Total{" "}
+                          {formatCurrency(Number((log.oldValue as { total: number }).total))} ke{" "}
+                          {formatCurrency(Number((log.newValue as { total: number }).total))}
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </section>
       </div>
 
-      {/* Void modal */}
-      <Modal
-        opened={voidOpen}
+      {primary && (
+        <div className="action-bar">
+          <button
+            type="button"
+            className="btn btn--primary btn--lg btn--block"
+            onClick={() => attempt(primary.run)}
+            disabled={pending}
+            aria-busy={pending}
+            data-testid="primary-action"
+          >
+            {pending ? <SpinnerIcon size={20} className="spin" aria-hidden="true" /> : null}
+            {pending ? "Menyimpan…" : primary.label}
+          </button>
+        </div>
+      )}
+
+      {/* Cancel, with a required reason */}
+      <BottomSheet
+        open={voidOpen}
         onClose={() => setVoidOpen(false)}
-        title="Batalkan Pesanan"
-        centered
-      >
-        <div className="flex flex-col gap-3">
-          <p className="text-sm text-gray-600 dark:text-gray-300">
-            Batalkan <b>{order.orderNumber}</b>? Pembatalan tercatat permanen di
-            riwayat audit dan tidak dapat dihapus.
-          </p>
-          {order.status === "selesai" && isStaff && (
-            <div className="p-2.5 rounded-lg bg-warning-50 dark:bg-warning-950/40 border border-warning-200 dark:border-warning-800 text-xs text-warning-800 dark:text-warning-300 font-medium">
-              Hanya super admin yang dapat membatalkan pesanan selesai
-            </div>
-          )}
-          <Textarea
-            placeholder="Alasan pembatalan (wajib)"
-            value={reason}
-            onChange={(e) => {
-              setReason(e.target.value);
-              setReasonError("");
-            }}
-            minRows={3}
-            disabled={submitting || (order.status === "selesai" && isStaff)}
-          />
-          {reasonError && (
-            <span className="text-xs text-danger">{reasonError}</span>
-          )}
-          <div className="flex gap-2">
+        busy={submitting}
+        title="Batalkan pesanan"
+        testId="void-sheet"
+        footer={
+          <>
             <button
+              type="button"
+              className="btn btn--quiet"
               onClick={() => setVoidOpen(false)}
-              className="flex-1 py-2.5 rounded-lg border border-gray-200 dark:border-gray-600 text-sm font-medium text-gray-600 dark:text-gray-300 cursor-pointer bg-transparent"
+              disabled={submitting}
             >
-              Batal
+              Kembali
             </button>
             <button
+              type="button"
+              className="btn btn--danger"
               disabled={submitting || (order.status === "selesai" && isStaff)}
               onClick={handleVoid}
-              className="flex-1 py-2.5 rounded-lg bg-danger text-white text-sm font-semibold cursor-pointer hover:opacity-90 transition-opacity border-0 disabled:opacity-60 disabled:cursor-not-allowed"
+              aria-busy={submitting}
             >
-              Konfirmasi Pembatalan
+              {submitting ? <SpinnerIcon size={18} className="spin" aria-hidden="true" /> : null}
+              {submitting ? "Membatalkan…" : "Batalkan pesanan"}
             </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Payment reason modal (closed day) */}
-      <Modal
-        opened={paymentReasonOpen}
-        onClose={() => setPaymentReasonOpen(false)}
-        title="Ubah Status Pembayaran"
-        centered
+          </>
+        }
       >
-        <div className="flex flex-col gap-3">
-          <p className="text-sm text-gray-600 dark:text-gray-300">
-            Hari sudah ditutup. Perubahan pembayaran memerlukan alasan.
-          </p>
-          <Textarea
-            placeholder="Alasan perubahan (wajib)"
+        <p className="sheet__desc">
+          Batalkan <span className="mono">{order.orderNumber}</span>? Pembatalan tercatat permanen
+          di riwayat audit dan tidak dapat dihapus.
+        </p>
+        {order.status === "selesai" && isStaff && (
+          <p className="notice">Hanya super admin yang dapat membatalkan pesanan selesai</p>
+        )}
+        <div className="field">
+          <label htmlFor={`${uid}-void`} className="field__label">
+            Alasan pembatalan (wajib)
+          </label>
+          <textarea
+            id={`${uid}-void`}
+            className="input"
+            rows={3}
             value={reason}
             onChange={(e) => {
               setReason(e.target.value);
               setReasonError("");
             }}
-            minRows={3}
+            aria-required="true"
+            aria-invalid={Boolean(reasonError)}
+            aria-describedby={`${uid}-void-err`}
+            disabled={submitting || (order.status === "selesai" && isStaff)}
           />
-          {reasonError && (
-            <span className="text-xs text-danger">{reasonError}</span>
-          )}
-          <div className="flex gap-2">
+          <p id={`${uid}-void-err`} className="field__error" role={reasonError ? "alert" : undefined}>
+            {reasonError}
+          </p>
+        </div>
+      </BottomSheet>
+
+      {/* Payment on a closed day, with a required reason */}
+      <BottomSheet
+        open={paymentReasonOpen}
+        onClose={() => setPaymentReasonOpen(false)}
+        busy={submitting}
+        title="Ubah status pembayaran"
+        footer={
+          <>
             <button
+              type="button"
+              className="btn btn--quiet"
               onClick={() => setPaymentReasonOpen(false)}
-              className="flex-1 py-2.5 rounded-lg border border-gray-200 dark:border-gray-600 text-sm font-medium text-gray-600 dark:text-gray-300 cursor-pointer bg-transparent"
+              disabled={submitting}
             >
-              Batal
+              Kembali
             </button>
             <button
+              type="button"
+              className="btn btn--primary"
               disabled={submitting}
               onClick={handlePaymentReason}
-              className="flex-1 py-2.5 rounded-lg bg-secondary text-white text-sm font-semibold cursor-pointer hover:opacity-90 transition-opacity border-0 disabled:opacity-60"
+              aria-busy={submitting}
             >
               Simpan
             </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Correction modal */}
-      <Modal
-        opened={correctionOpen}
-        onClose={() => setCorrectionOpen(false)}
-        title="Koreksi Pesanan"
-        centered
-        size="lg"
-        styles={{ body: { maxHeight: "70vh", overflowY: "auto" } }}
+          </>
+        }
       >
-        <div className="flex flex-col gap-4">
-          <p className="text-xs text-gray-500 dark:text-gray-400">
-            Koreksi tercatat permanen di audit (nilai lama → baru) beserta
-            alasan. Nomor pesanan &amp; waktu pencatatan tidak dapat diubah.
+        <p className="sheet__desc">Hari sudah ditutup. Perubahan pembayaran memerlukan alasan.</p>
+        <div className="field">
+          <label htmlFor={`${uid}-payr`} className="field__label">
+            Alasan perubahan (wajib)
+          </label>
+          <textarea
+            id={`${uid}-payr`}
+            className="input"
+            rows={3}
+            value={reason}
+            onChange={(e) => {
+              setReason(e.target.value);
+              setReasonError("");
+            }}
+            aria-required="true"
+            aria-invalid={Boolean(reasonError)}
+            aria-describedby={`${uid}-payr-err`}
+          />
+          <p id={`${uid}-payr-err`} className="field__error" role={reasonError ? "alert" : undefined}>
+            {reasonError}
           </p>
+        </div>
+      </BottomSheet>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-                Sumber
-              </label>
-              <select
-                value={correctionSource}
-                onChange={(e) =>
-                  setCorrectionSource(e.target.value as OrderSource)
-                }
-                className="w-full py-2 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none"
-              >
-                <option value="grab">GrabFood</option>
-                <option value="gofood">GoFood</option>
-                <option value="shopeefood">ShopeeFood</option>
-                <option value="manual">Manual / Lainnya</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-                Ref eksternal
-              </label>
-              <input
-                type="text"
-                value={correctionExt}
-                onChange={(e) => setCorrectionExt(e.target.value)}
-                className="w-full py-2 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none"
-              />
-            </div>
-          </div>
+      {/* Correction (owner, final orders) */}
+      <BottomSheet
+        open={correctionOpen}
+        onClose={() => setCorrectionOpen(false)}
+        title="Koreksi pesanan"
+        size="tall"
+        footer={
+          <button type="button" className="btn btn--primary btn--lg" onClick={saveCorrection}>
+            Simpan koreksi
+          </button>
+        }
+      >
+        <p className="sheet__desc text-sm">
+          Koreksi tercatat permanen di audit (nilai lama dan baru) beserta alasan. Nomor pesanan
+          &amp; waktu pencatatan tidak dapat diubah.
+        </p>
 
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Nama pelanggan
-            </label>
-            <input
-              type="text"
-              value={correctionCustomer}
-              onChange={(e) => setCorrectionCustomer(e.target.value)}
-              className="w-full py-2 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none"
-            />
-          </div>
+        <fieldset className="keys">
+          <legend>Sumber</legend>
+          {ORDER_SOURCES.map((source) => {
+            const id = `${uid}-csrc-${source.value}`;
+            return (
+              <span key={source.value}>
+                <input
+                  id={id}
+                  type="radio"
+                  name={`${uid}-csource`}
+                  value={source.value}
+                  checked={correctionSource === source.value}
+                  onChange={() => setCorrectionSource(source.value)}
+                />
+                <label htmlFor={id}>
+                  <CheckIcon size={16} className="keys__check" aria-hidden="true" />
+                  {source.label}
+                </label>
+              </span>
+            );
+          })}
+        </fieldset>
 
-          <div className="flex flex-col gap-2">
-            <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Item ({correctionItems.reduce((s, i) => s + i.quantity, 0)})
-            </p>
-            {correctionItems.map((item, index) => {
-              const product = findProduct(products, item.menuId);
-              if (!product) return null;
-              const subtotal = item.quantity * product.price;
-              return (
-                <div
-                  key={item.menuId}
-                  className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 flex flex-col gap-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium dark:text-gray-100 truncate">
-                      {product.name}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
+        <div className="field">
+          <label htmlFor={`${uid}-cext`} className="field__label">
+            Ref eksternal
+          </label>
+          <input
+            id={`${uid}-cext`}
+            type="text"
+            className="input"
+            autoComplete="off"
+            value={correctionExt}
+            onChange={(e) => setCorrectionExt(e.target.value)}
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor={`${uid}-ccust`} className="field__label">
+            Nama pelanggan
+          </label>
+          <input
+            id={`${uid}-ccust`}
+            type="text"
+            className="input"
+            autoComplete="off"
+            value={correctionCustomer}
+            onChange={(e) => setCorrectionCustomer(e.target.value)}
+          />
+        </div>
+
+        <section className="flex flex-col gap-2" aria-labelledby={`${uid}-citems`}>
+          <h3 id={`${uid}-citems`} className="field__label">
+            Item ({correctionItems.reduce((s, i) => s + i.quantity, 0)})
+          </h3>
+          {correctionItems.length > 0 && (
+            <ul className="cart__lines">
+              {correctionItems.map((item, index) => {
+                const product = findProduct(products, item.menuId);
+                if (!product) return null;
+                const subtotal = item.quantity * product.price + addonsTotal(item);
+                const options = correctionAddonOptions(item);
+                const extras = Object.entries(item.addons).filter(([, a]) => a.quantity > 0);
+                const extrasCount = extras.reduce((s, [, a]) => s + a.quantity, 0);
+                return (
+                  <li key={item.menuId} className="line">
+                    <div className="line__head">
+                      <span className="line__name">{product.name}</span>
+                      <span className="line__total">{formatCurrency(subtotal)}</span>
+                    </div>
+                    {extras.length > 0 && (
+                      <p className="line__meta">
+                        {extras.map(([id, a]) => (
+                          <span key={id} className="block">
+                            + {a.name} ×{a.quantity}
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                    <div className="line__controls">
+                      <Stepper
+                        value={item.quantity}
+                        label={product.name}
+                        onChange={(n) => updateCorrectionItem(index, { quantity: Math.max(1, n) })}
+                      />
+                      {options.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn--quiet"
+                          aria-haspopup="dialog"
+                          onClick={() => setCorrectionAddonLine(index)}
+                        >
+                          Add-on{extrasCount > 0 ? ` (${extrasCount})` : ""}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          const next = [...correctionItems];
-                          next[index] = {
-                            ...next[index],
-                            quantity: Math.max(1, next[index].quantity - 1),
-                          };
-                          setCorrectionItems(next);
-                        }}
-                        className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center cursor-pointer border-0"
-                      >
-                        <MinusIcon size={15} color="#4b5563" />
-                      </button>
-                      <span className="w-8 text-center font-bold text-sm dark:text-gray-100">
-                        {item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = [...correctionItems];
-                          next[index] = {
-                            ...next[index],
-                            quantity: next[index].quantity + 1,
-                          };
-                          setCorrectionItems(next);
-                        }}
-                        className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center cursor-pointer border-0"
-                      >
-                        <PlusIcon size={15} color="white" />
-                      </button>
-                      <button
-                        type="button"
+                        className="icon-btn icon-btn--danger"
+                        aria-label={`Hapus ${product.name}`}
                         onClick={() =>
-                          setCorrectionItems((prev) =>
-                            prev.filter((_, i) => i !== index),
-                          )
+                          setCorrectionItems((prev) => prev.filter((_, i) => i !== index))
                         }
-                        className="w-8 h-8 rounded-lg bg-danger-50 dark:bg-danger-900/20 flex items-center justify-center cursor-pointer border-0 ml-1"
                       >
-                        <TrashIcon size={15} color="#dc2626" />
+                        <TrashIcon size={20} aria-hidden="true" />
                       </button>
                     </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor={`${uid}-cnote-${index}`} className="visually-hidden">
+                      Catatan untuk {product.name}
+                    </label>
                     <input
+                      id={`${uid}-cnote-${index}`}
                       type="text"
+                      className="input"
+                      autoComplete="off"
                       value={item.note}
-                      onChange={(e) => {
-                        const next = [...correctionItems];
-                        next[index] = { ...next[index], note: e.target.value };
-                        setCorrectionItems(next);
-                      }}
+                      onChange={(e) => updateCorrectionItem(index, { note: e.target.value })}
                       placeholder="Catatan item"
-                      className="flex-1 py-1.5 px-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-xs text-gray-900 dark:text-gray-100 outline-none"
                     />
-                    <span className="text-xs font-bold text-primary-700 dark:text-primary-400 whitespace-nowrap">
-                      {formatCurrency(subtotal)}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {correctionItems.length === 0 && (
+            <p className="text-sm text-ink-2">Tidak ada item. Tambahkan setidaknya 1 item.</p>
+          )}
+          <div className="field">
+            <label htmlFor={`${uid}-cadd`} className="field__label">
+              Tambah item
+            </label>
             <select
+              id={`${uid}-cadd`}
+              className="input"
               onChange={(e) => {
                 const pId = e.target.value;
                 if (!pId) return;
                 const idx = correctionItems.findIndex((i) => i.menuId === pId);
                 if (idx >= 0) {
-                  const next = [...correctionItems];
-                  next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
-                  setCorrectionItems(next);
+                  updateCorrectionItem(idx, { quantity: correctionItems[idx].quantity + 1 });
                 } else {
                   setCorrectionItems((prev) => [
                     ...prev,
-                    { menuId: pId, quantity: 1, addonIds: [], note: "" },
+                    { menuId: pId, quantity: 1, addons: {}, note: "" },
                   ]);
                 }
                 e.target.value = "";
               }}
               defaultValue=""
-              className="w-full py-2 px-3 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50/50 dark:bg-gray-800 text-xs text-gray-700 dark:text-gray-200 outline-none cursor-pointer"
             >
               <option value="" disabled>
-                + Tambah item menu (Lontong / Tambahan / Minuman)...
+                Pilih menu (Lontong / Tambahan / Minuman)
               </option>
               {products
                 .filter((p) => p.active)
@@ -977,82 +982,112 @@ export default function OrderDetailPage() {
                   </option>
                 ))}
             </select>
-            {correctionItems.length === 0 && (
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                Tidak ada item. Tambahkan setidaknya 1 item.
-              </p>
-            )}
           </div>
+        </section>
 
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Catatan pesanan
-            </label>
-            <textarea
-              rows={2}
-              value={correctionNotes}
-              onChange={(e) => setCorrectionNotes(e.target.value)}
-              className="w-full py-2 px-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 outline-none resize-none"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Pembayaran
-            </label>
-            <div className="flex gap-2">
-              {(["dibayar", "belum_dibayar"] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setCorrectionPayment(status)}
-                  className={`flex-1 py-2 rounded-lg text-sm font-semibold border transition-colors cursor-pointer ${
-                    correctionPayment === status
-                      ? "bg-primary border-primary text-white"
-                      : "bg-white dark:bg-gray-700 border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200"
-                  }`}
-                >
-                  {status === "dibayar" ? "Dibayar" : "Belum Dibayar"}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-gray-100 dark:border-gray-700 pt-3">
-            <span className="text-sm text-gray-600 dark:text-gray-300">
-              Total koreksi
-            </span>
-            <span className="font-bold text-lg text-primary dark:text-primary-400">
-              {formatCurrency(correctionTotals.total)}
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
-              Alasan koreksi (wajib)
-            </label>
-            <Textarea
-              placeholder="Jelaskan alasan koreksi"
-              value={correctionReason}
-              onChange={(e) => {
-                setCorrectionReason(e.target.value);
-                setCorrectionError("");
-              }}
-              minRows={3}
-            />
-            {correctionError && (
-              <span className="text-xs text-danger">{correctionError}</span>
-            )}
-          </div>
-
-          <button
-            onClick={saveCorrection}
-            className="w-full py-3 rounded-xl bg-warning text-white font-bold text-sm cursor-pointer hover:opacity-90 transition-opacity border-0"
-          >
-            Simpan Koreksi
-          </button>
+        <div className="field">
+          <label htmlFor={`${uid}-cnotes`} className="field__label">
+            Catatan pesanan
+          </label>
+          <textarea
+            id={`${uid}-cnotes`}
+            rows={2}
+            className="input"
+            value={correctionNotes}
+            onChange={(e) => setCorrectionNotes(e.target.value)}
+          />
         </div>
-      </Modal>
+
+        <fieldset className="keys">
+          <legend>Pembayaran</legend>
+          {(["dibayar", "belum_dibayar"] as const).map((status) => {
+            const id = `${uid}-cpay-${status}`;
+            return (
+              <span key={status}>
+                <input
+                  id={id}
+                  type="radio"
+                  name={`${uid}-cpayment`}
+                  value={status}
+                  checked={correctionPayment === status}
+                  onChange={() => setCorrectionPayment(status)}
+                />
+                <label htmlFor={id}>
+                  <CheckIcon size={16} className="keys__check" aria-hidden="true" />
+                  {status === "dibayar" ? "Dibayar" : "Belum dibayar"}
+                </label>
+              </span>
+            );
+          })}
+        </fieldset>
+
+        <dl className="totals">
+          <dt>Subtotal</dt>
+          <dd>{formatCurrency(correctionTotals.subtotal)}</dd>
+          {correctionTotals.addonsTotal > 0 && (
+            <>
+              <dt>Add-on</dt>
+              <dd>{formatCurrency(correctionTotals.addonsTotal)}</dd>
+            </>
+          )}
+          <dt className="totals__grand">Total koreksi</dt>
+          <dd className="totals__grand">{formatCurrency(correctionTotals.total)}</dd>
+        </dl>
+
+        <div className="field">
+          <label htmlFor={`${uid}-creason`} className="field__label">
+            Alasan koreksi (wajib)
+          </label>
+          <textarea
+            id={`${uid}-creason`}
+            className="input"
+            rows={3}
+            placeholder="Jelaskan alasan koreksi"
+            value={correctionReason}
+            onChange={(e) => {
+              setCorrectionReason(e.target.value);
+              setCorrectionError("");
+            }}
+            aria-required="true"
+            aria-invalid={Boolean(correctionError)}
+            aria-describedby={`${uid}-creason-err`}
+          />
+          <p
+            id={`${uid}-creason-err`}
+            className="field__error"
+            role={correctionError ? "alert" : undefined}
+          >
+            {correctionError}
+          </p>
+        </div>
+      </BottomSheet>
+
+      {correctionLine && correctionAddonLine !== null && (
+        <AddonSheet
+          open
+          onClose={() => setCorrectionAddonLine(null)}
+          productName={findProduct(products, correctionLine.menuId)?.name ?? ""}
+          options={correctionAddonOptions(correctionLine)}
+          value={Object.fromEntries(
+            Object.entries(correctionLine.addons).map(([id, a]) => [id, a.quantity]),
+          )}
+          onChange={(id, qty) => {
+            const option = correctionAddonOptions(correctionLine).find((o) => o.id === id);
+            if (!option) return;
+            const existing = correctionLine.addons[id];
+            updateCorrectionItem(correctionAddonLine, {
+              addons: {
+                ...correctionLine.addons,
+                [id]: {
+                  name: existing?.name ?? option.name,
+                  price: existing?.price ?? option.price,
+                  quantity: qty,
+                },
+              },
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,20 +1,17 @@
 import type { OrderStatus } from '../types';
-import { getOrderStatusLabel, getOrderStatusColor } from '../utils';
+import { getOrderStatusLabel } from '../utils';
+import {
+  StatusCookingIcon,
+  StatusDoneIcon,
+  StatusNewIcon,
+  StatusVoidIcon,
+} from '../utils/icons';
 
-const colorMap: Record<string, string> = {
-  warning:
-    'bg-warning-100 text-warning-700 dark:bg-warning-900/30 dark:text-warning-300',
-  yellow:
-    'bg-warning-100 text-warning-700 dark:bg-warning-900/30 dark:text-warning-300',
-  info: 'bg-info-100 text-info-700 dark:bg-info-900/30 dark:text-info-300',
-  blue: 'bg-info-100 text-info-700 dark:bg-info-900/30 dark:text-info-300',
-  primary:
-    'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300',
-  green:
-    'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300',
-  danger: 'bg-danger-100 text-danger-700 dark:bg-danger-900/30 dark:text-danger-300',
-  red: 'bg-danger-100 text-danger-700 dark:bg-danger-900/30 dark:text-danger-300',
-  gray: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300',
+const META: Record<OrderStatus, { cls: string; Icon: typeof StatusNewIcon }> = {
+  baru: { cls: 'tag--new', Icon: StatusNewIcon },
+  diproses: { cls: 'tag--progress', Icon: StatusCookingIcon },
+  selesai: { cls: 'tag--done', Icon: StatusDoneIcon },
+  dibatalkan: { cls: 'tag--void', Icon: StatusVoidIcon },
 };
 
 interface StatusBadgeProps {
@@ -22,14 +19,12 @@ interface StatusBadgeProps {
   size?: 'sm' | 'md';
 }
 
-export default function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
-  const colorKey = colorMap[getOrderStatusColor(status)] ?? colorMap.gray;
+/** Order status as icon and word, never colour alone. */
+export default function StatusBadge({ status }: StatusBadgeProps) {
+  const { cls, Icon } = META[status] ?? META.baru;
   return (
-    <span
-      className={`inline-flex items-center whitespace-nowrap font-medium rounded-full ${colorKey} ${
-        size === 'sm' ? 'text-[11px] px-2 py-0.5' : 'text-xs px-2.5 py-1'
-      }`}
-    >
+    <span className={`tag ${cls}`}>
+      <Icon size={16} aria-hidden="true" />
       {getOrderStatusLabel(status)}
     </span>
   );

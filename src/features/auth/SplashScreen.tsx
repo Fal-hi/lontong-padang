@@ -1,12 +1,13 @@
 import Logo from '../../components/Logo';
+import { SpinnerIcon } from '../../utils/icons';
 
 export default function SplashScreen() {
   return (
-    <div className="w-screen h-screen flex items-center justify-center bg-gradient-to-b from-primary-50 to-gray-50 dark:from-gray-900 dark:to-gray-900">
-      <div className="flex flex-col items-center gap-6">
-        <Logo size="lg" />
-        <span className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-        <span className="text-gray-500 dark:text-gray-400 text-sm">Menyiapkan dasbor Anda...</span>
+    <div className="splash" role="status">
+      <div className="splash__inner">
+        <Logo size="lg" centered />
+        <SpinnerIcon size={22} className="spin" aria-hidden="true" />
+        <span>Menyiapkan dasbor Anda…</span>
       </div>
     </div>
   );

@@ -1,0 +1,51 @@
+[
+ {
+  "shape": "app screen",
+  "theme": "dose",
+  "axes": "light/grotesk-sans/chromatic-green",
+  "hero": "none (app scope)",
+  "nav": "bottom tab bar by role with centre new-order key",
+  "footer": "none (app scope)",
+  "imagery": "none",
+  "photos": [],
+  "entry": "dashboard",
+  "fingerprint": "hero figure + ledger + meter rows + ordinal green charts",
+  "sections": [
+   "Login",
+   "Beranda + Tutup Hari",
+   "Laporan",
+   "Menu",
+   "Kalkulator",
+   "Pengaturan"
+  ],
+  "signature": "the day hero figure over a tappable ledger, platform meter rows and the close-day sheet",
+  "waived": [
+   "39b"
+  ],
+  "prompt": "redesign mobile cashier app Lonpad Jauh, stage 3",
+  "date": "2026-12-10",
+  "mode": "build"
+ },
+ {
+  "shape": "app screen",
+  "theme": "dose",
+  "axes": "light/grotesk-sans/chromatic-green",
+  "hero": "none (app scope)",
+  "nav": "bottom tab bar by role with centre new-order key",
+  "footer": "none (app scope)",
+  "imagery": "none",
+  "photos": [],
+  "entry": "orders",
+  "fingerprint": "tray-of-plastic-keys + ticket-with-stamp",
+  "sections": [
+   "Pesanan Baru",
+   "Daftar Pesanan",
+   "Detail Pesanan"
+  ],
+  "signature": "the new-order tray of tinted plastic compartments, and the order ticket with its payment stamp",
+  "waived": [],
+  "prompt": "redesign mobile cashier app Lonpad Jauh, stage 2",
+  "date": "2026-12-10",
+  "mode": "build"
+ }
+]
