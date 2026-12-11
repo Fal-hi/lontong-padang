@@ -46,6 +46,7 @@ import {
   TrashIcon,
   WalletIcon,
   XCircleIcon,
+  ArrowLeftIcon,
 } from "../../utils/icons";
 
 type Tone = "accent" | "plain";
@@ -694,6 +695,21 @@ export default function OrderDetailPage() {
           )}
         </section>
       </div>
+
+      {/* Paid and done: the next job is the next order, so the thumb lands on the way back to the list. */}
+      {order.status === "selesai" && order.paymentStatus === "dibayar" && (
+        <div className="action-bar">
+          <button
+            type="button"
+            className="btn btn--primary btn--lg btn--block"
+            onClick={closeOrderDetail}
+            data-testid="back-to-orders"
+          >
+            <ArrowLeftIcon size={20} aria-hidden="true" />
+            Kembali ke daftar pesanan
+          </button>
+        </div>
+      )}
 
       {primary && (
         <div className="action-bar">
