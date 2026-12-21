@@ -6,6 +6,7 @@ import { AppAvatar } from '../components';
 import { BellIcon, SearchIcon, VolumeIcon, VolumeMuteIcon } from '../utils/icons';
 import { notify } from '../stores/notificationStore';
 import { sound } from '../utils/sound';
+import { requestOrderSearchFocus } from './orderActions';
 
 function shortDate(): string {
   return new Intl.DateTimeFormat('id-ID', {
@@ -19,6 +20,8 @@ export default function AppHeader() {
   const user = useAuthStore((s) => s.user);
   const store = useStoreStore((s) => s.store);
   const navigate = useNavStore((s) => s.navigate);
+  const currentPage = useNavStore((s) => s.currentPage);
+  const navigateWithOrderFilter = useNavStore((s) => s.navigateWithOrderFilter);
   const soundEnabled = useSoundStore((s) => s.soundEnabled);
   const toggleSound = useSoundStore((s) => s.toggleSound);
 
@@ -61,7 +64,18 @@ export default function AppHeader() {
       <button
         type="button"
         className="icon-btn"
-        onClick={() => navigate('orders')}
+        onClick={() => {
+          if (currentPage === 'orders') {
+            // Already on the list: its search field is on screen; keep the cashier's filters.
+            const field = document.querySelector<HTMLInputElement>('.screen [role="search"] input');
+            field?.scrollIntoView({ block: 'center' });
+            field?.focus();
+            return;
+          }
+          // Search every loaded order, not only today's: an older order is the usual thing to look up.
+          requestOrderSearchFocus();
+          navigateWithOrderFilter({ search: '', date: 'all', status: 'all', payment: 'all', source: 'all' });
+        }}
         aria-label="Cari pesanan"
       >
         <SearchIcon size={22} aria-hidden="true" />

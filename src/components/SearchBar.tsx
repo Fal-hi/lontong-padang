@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { SearchIcon, CloseIcon } from '../utils/icons';
 
 interface SearchBarProps {
@@ -6,6 +6,8 @@ interface SearchBarProps {
   onChange: (value: string) => void;
   placeholder?: string;
   label?: string;
+  /** Asked once on mount; true focuses the field (the header's search key). */
+  shouldFocus?: () => boolean;
 }
 
 export default function SearchBar({
@@ -13,8 +15,14 @@ export default function SearchBar({
   onChange,
   placeholder = 'Cari...',
   label = 'Cari',
+  shouldFocus,
 }: SearchBarProps) {
   const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (shouldFocus?.()) inputRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  }, []);
   return (
     <div className="search" role="search">
       <label htmlFor={id} className="visually-hidden">
@@ -22,6 +30,7 @@ export default function SearchBar({
       </label>
       <SearchIcon size={20} className="search__icon" aria-hidden="true" />
       <input
+        ref={inputRef}
         id={id}
         type="search"
         inputMode="search"

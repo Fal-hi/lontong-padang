@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { SearchBar, OrderCard, FilterChip, EmptyState } from '../../components';
 import BottomSheet from '../../components/ui/BottomSheet';
-import { canCancelFromList } from '../../components/orderActions';
+import { canCancelFromList, takeOrderSearchFocus } from '../../components/orderActions';
 import { useOrderStore, useDaySummary } from '../../stores/orderStore';
 import { useNavStore } from '../../stores/navStore';
 import { useAuthStore } from '../../stores/authStore';
@@ -259,6 +259,7 @@ export default function OrdersPage() {
         onChange={(val) => setOrderFilter('search', val)}
         placeholder="Cari no. pesanan, pelanggan..."
         label="Cari pesanan"
+        shouldFocus={takeOrderSearchFocus}
       />
 
       <div className="flex flex-col gap-1">
