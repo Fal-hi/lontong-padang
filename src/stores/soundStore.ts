@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { appStorage } from '../lib/guest';
 
 interface SoundState {
   soundEnabled: boolean;
@@ -20,6 +21,7 @@ export const useSoundStore = create<SoundState>()(
     }),
     {
       name: 'lontong-sound-settings',
+      storage: appStorage,
     },
   ),
 );

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { appStorage } from '../lib/guest';
 import type { MenuAddon, MenuProduct } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { generateId } from '../utils';
@@ -107,6 +108,7 @@ export const useMenuStore = create<MenuState>()(
     }),
     {
       name: STORAGE_KEYS.MENU,
+      storage: appStorage,
       version: 3,
       migrate: () => ({ products: mockMenu, addons: mockAddons }),
     },

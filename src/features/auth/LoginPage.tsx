@@ -8,6 +8,7 @@ import { APP_VERSION, DEMO_CREDENTIALS, LOGIN_LOADING_MS, STORAGE_KEYS } from '.
 import { notify } from '../../stores/notificationStore';
 import { authService } from '../../services/supabaseService';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { enterGuestMode } from '../../lib/guest';
 import { AlertCircleIcon, CheckCircleIcon, OfflineIcon, SpinnerIcon } from '../../utils/icons';
 
 const loginSchema = z.object({
@@ -254,6 +255,10 @@ export default function LoginPage() {
             </button>
           )}
         </form>
+
+        <button type="button" className="btn btn--secondary btn--block" onClick={enterGuestMode}>
+          Masuk sebagai Tamu
+        </button>
 
         <div className="login__foot">
           <span className={`tag ${isSupabaseConfigured ? 'tag--done' : 'tag--note'}`}>

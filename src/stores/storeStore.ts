@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { appStorage } from '../lib/guest';
 import type { Store } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { mockStore } from '../mock';
@@ -40,6 +41,7 @@ export const useStoreStore = create<StoreState>()(
     }),
     {
       name: STORAGE_KEYS.STORE,
+      storage: appStorage,
       version: 3,
       migrate: () => ({ store: mockStore }),
     },

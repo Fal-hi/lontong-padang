@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { appStorage } from '../lib/guest';
 import { STORAGE_KEYS } from '../constants';
 
 type ColorScheme = 'light' | 'dark';
@@ -38,6 +39,7 @@ export const useThemeStore = create<ThemeState>()(
     }),
     {
       name: STORAGE_KEYS.THEME,
+      storage: appStorage,
       onRehydrateStorage: () => (state) => {
         if (state?.colorScheme) {
           applyColorScheme(state.colorScheme);

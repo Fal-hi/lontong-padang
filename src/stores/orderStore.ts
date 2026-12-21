@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { appStorage } from '../lib/guest';
 import type {
   AuditLog,
   CreateOrderInput,
@@ -405,6 +406,7 @@ export const useOrderStore = create<OrderState>()(
     }),
     {
       name: STORAGE_KEYS.ORDERS,
+      storage: appStorage,
       version: 3,
       migrate: () => ({
         orders: mockOrders,

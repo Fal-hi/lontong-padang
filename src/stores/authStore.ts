@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { appStorage, GUEST_USER, isGuestMode, leaveGuestMode } from '../lib/guest';
 import type { User } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { authService } from '../services/supabaseService';
@@ -16,12 +17,13 @@ interface AuthState {
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
-      isAuthenticated: false,
-      user: null,
+      isAuthenticated: isGuestMode,
+      user: isGuestMode ? GUEST_USER : null,
 
       login: (user: User) => set({ isAuthenticated: true, user }),
 
       logout: () => {
+        if (isGuestMode) return leaveGuestMode();
         if (isSupabaseConfigured) {
           void authService.signOut();
         }
@@ -44,6 +46,7 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: STORAGE_KEYS.AUTH,
+      storage: appStorage,
     },
   ),
 );
