@@ -468,7 +468,7 @@ export default function OrderDetailPage() {
             <StatusCookingIcon size={20} aria-hidden="true" />
             <span>
               <strong className="font-medium text-ink">Sedang diproses di dapur.</strong> Makanan
-              sedang disiapkan. Tekan Tandai selesai jika pesanan sudah siap disajikan.
+              sedang disiapkan. Tekan <strong className="font-bold text-accent">Tandai selesai</strong> jika pesanan sudah siap disajikan.
             </span>
           </p>
         )}
